@@ -190,6 +190,7 @@ public final class MultiSessionHook {
             //    【关键】从 proj（MediaProjection 内部类）反射取 this$0 外层 service，
             //    不依赖 hook 回调的 getThisObject（对 Nest$ 方法可能返回 null）。
             Object svc = outerService(proj);
+            if (svc == null) svc = chainThis(chain);
             if (svc != null) {
                 Object old = readField(svc, "mProjectionGrant");
                 if (old != null && old != proj && !"com.oplus.screenrecorder".equals(pkgOf(old))) {
@@ -203,14 +204,18 @@ public final class MultiSessionHook {
                         logI("startProjectionLocked drop-dead: pkg=" + pkgOf(old)
                                 + " (mToken=null) cleared, table=" + sTable.size());
                     } else {
-                        // 旧投影仍活跃：平移出槽 + 模拟停止（mToken=null），
-                        // 原生 start 195 行 stop() 会命中第4 hook 短路 → 不 NPE
+                        // 保留旧投影的 callback binder。stop() 仍需用它 unlinkToDeath，
+                        // isActiveInTable 也以它判定投影是否仍然存活。
                         addToTable(old);
-                        writeField(old, "mToken", null);
                         writeField(svc, "mProjectionGrant", null);
                         writeField(svc, "mProjectionToken", null);
+                        if (readField(svc, "mProjectionGrant") == old) {
+                            removeFromTable(old);
+                            logW("evict-pre failed to clear native slot; using native start");
+                            return proceed(chain);
+                        }
                         logI("startProjectionLocked evict-pre: pkg=" + pkgOf(old)
-                                + " moved to multi table (mToken=null, table=" + sTable.size() + ")");
+                                + " moved to multi table (tokenLive=true, table=" + sTable.size() + ")");
                     }
                 }
             }
@@ -243,6 +248,7 @@ public final class MultiSessionHook {
             // 【关键】从 proj（MediaProjection 内部类）反射取 this$0 外层 service，
             // 不依赖 hook 回调的 getThisObject（对 Nest$ 方法可能返回 null）。
             Object svc = outerService(proj);
+            if (svc == null) svc = chainThis(chain);
             boolean isCurrent = svc != null && readField(svc, "mProjectionGrant") == proj;
             if (!isCurrent) {
                 // 表内投影停止：只移除自己 + dispatchStop，不连累当前槽。
