@@ -114,6 +114,7 @@ public final class AutoGrantHook {
         Class<?> binderService = Class.forName(BINDER_SERVICE, false, cl);
         Class<?> projection = Class.forName(PROJECTION_INNER, false, cl);
         Class<?> crs = Class.forName("android.view.ContentRecordingSession", false, cl);
+        installForceStopTrace(cl);
 
     // 1. hasProjectionPermission(uid, pkg) -> true（命中规则时）=> 自动授权不弹窗
             final Method hasPerm = binderService.getDeclaredMethod("hasProjectionPermission", int.class, String.class);
@@ -418,6 +419,32 @@ public final class AutoGrantHook {
         }
     }
 
+    private static void installForceStopTrace(ClassLoader cl) {
+        try {
+            Class<?> ams = Class.forName("com.android.server.am.ActivityManagerService", false, cl);
+            for (Method method : ams.getDeclaredMethods()) {
+                if (!method.getName().startsWith("forceStopPackage")) continue;
+                method.setAccessible(true);
+                sApi.hook(method)
+                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                        .intercept(chain -> {
+                            if (chain.getArgs() != null
+                                    && chain.getArgs().contains("com.quark.browser")) {
+                                StackTraceElement[] frames = Thread.currentThread().getStackTrace();
+                                StringBuilder trace = new StringBuilder(method.getName());
+                                for (int i = 3; i < Math.min(frames.length, 18); i++) {
+                                    trace.append(" <- ").append(frames[i]);
+                                }
+                                logW("force-stop trace: " + trace);
+                            }
+                            return chain.proceed();
+                        });
+            }
+        } catch (Throwable t) {
+            logW("force-stop trace hook unavailable: " + t);
+        }
+    }
+
     /** 先把后台任务置前，再让 WMS 建立录制源；VD 创建回调已经太晚。 */
     private static boolean prepareBackgroundTask(Object projection) throws Throwable {
         if (projection == null || sRaisedTasks.containsKey(projection)) return true;
@@ -435,7 +462,7 @@ public final class AutoGrantHook {
             return false;
         }
         int id = taskId(task);
-        if (id < 0 || !moveTaskToFront(id)) {
+        if (id < 0 || !launchTaskFromHome(ctx, pkg)) {
             showToast(ctx, "无法切回目标应用，本次单应用截图已取消");
             return false;
         }
@@ -983,21 +1010,16 @@ public final class AutoGrantHook {
         return null;
     }
 
-    private static boolean moveTaskToFront(int id) {
+    private static boolean launchTaskFromHome(android.content.Context ctx, String pkg) {
         long identity = android.os.Binder.clearCallingIdentity();
         try {
-            Object atms = getActivityTaskService();
-            if (atms == null) return false;
-            for (Method method : atms.getClass().getMethods()) {
-                if ("moveTaskToFront".equals(method.getName())
-                        && method.getParameterCount() == 5) {
-                    method.invoke(atms, null, "android", id, 0, null);
-                    return true;
-                }
-            }
-            logW("moveTaskToFront(5) unavailable");
+            android.content.Intent launch = ctx.getPackageManager().getLaunchIntentForPackage(pkg);
+            if (launch == null) return false;
+            launch.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+            ctx.startActivity(launch);
+            return true;
         } catch (Throwable t) {
-            logW("moveTaskToFront failed: taskId=" + id + " #" + t);
+            logW("launcher return failed: pkg=" + pkg + " #" + t);
         } finally {
             android.os.Binder.restoreCallingIdentity(identity);
         }
