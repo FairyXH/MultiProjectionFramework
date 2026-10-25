@@ -10,7 +10,7 @@
 | 设备 | OPPO PJV110（ColorOS 15，Android 15 API 35） |
 | LSPosed | 运行中（lspd），Manager 2.1.0-it |
 | 框架 | libxposed API 102（Vector 2.2 / LSPatch 1.2 运行时提供） |
-| 作用域 | `android`（system_server）+ `com.android.systemui` |
+| 作用域 | `system`（system_server）+ `com.android.systemui`；`android` 是另一个目标 |
 | 构建工具 | Gradle 9.3.1 + AGP 9.1.1，compileSdk 37.1 / minSdk 28 / targetSdk 37 |
 
 ## 1. 构建验证
@@ -64,7 +64,7 @@ pm install -r -d /data/local/tmp/MPFw-install.apk
 
 > 重启由用户手动执行（Agent 绝不擅自 reboot）。
 
-- [ ] LSPosed Manager 中本模块显示「已启用」，作用域勾选 `Android 系统框架` + `SystemUI`
+- [ ] LSPosed Manager 中本模块显示「已启用」，作用域勾选 `系统框架 (system)` + `系统界面 (com.android.systemui)`
 - [ ] `logcat -d | grep -i MPFw` 可见：
   - `Loaded in process=system`（system_server 侧）
   - `Loaded in process=com.android.systemui`（SystemUI 侧）

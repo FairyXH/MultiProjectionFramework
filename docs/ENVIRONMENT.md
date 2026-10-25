@@ -54,7 +54,7 @@ app/src/main/java/com/fairyxh/multiprojection/
   Bootstrap.java        # 进程内初始化（纯 Java）
   FeatureRegistry.java  # 功能开关（enabled/diagnostics/range_choice/multi_session）
   FeatureState.java     # 状态摘要
-  TemplateConfig.java   # 配置：作用域 android+com.android.systemui、LOG_TAG=MPFw
+  TemplateConfig.java   # 进程过滤：android/system + com.android.systemui、LOG_TAG=MPFw
   ui/                   # 悬浮菜单（仅 SystemUI）
 app/src/main/resources/META-INF/xposed/   # module.prop / scope.list / java_init.list
 ```

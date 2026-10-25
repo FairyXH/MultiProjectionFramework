@@ -13,6 +13,7 @@
 - 报告新增 `projection-self-test-summary.json`：汇总 total/capturePass/captureFail/blocked/cancelled/scopeVerified 和各 case 最后一条记录；明细与汇总采用 `AtomicFile` 写入。手工编译通过，待设备重连部署与验证。
 - **重启后根因**：LSPosed 新日志只见 `com.android.systemui` 加载本模块及 `RangeChoiceHook installed`，没有本模块 `(system)`/`MultiSessionHook`。当前 LSPosed DB scope 是 `android` + `com.android.systemui`；对照同机实际已加载到 system_server 的模块，其 scope 键为 `system`。已把模块 `META-INF/xposed/scope.list` 从 `android` 改为 `system`，需在 Manager 中把本模块作用域补选 `system` 并重启验证。旧文档中把 `android` 等同 system_server 的说法不适用于这台设备的 LSPosed。
 - 自测页增加“整屏持续录制 15 秒”和 ADB `--el holdMs 15000` 参数（上限 30 秒）；报告记录 `holdMs` 和持续期间帧数，用于在投影活动时读取系统状态及启动第二客户端。源码手工编译通过，待安装运行。
+- 新 APK（scope.list=`system`）已覆盖安装；LSPosed Manager 页面出现新的推荐项 `系统框架 (system)` 且显示勾选，底部提示“重新启动以应用此更改”。已请用户再次手动重启。同步修正 `docs/VERIFICATION.md`/`docs/ENVIRONMENT.md` 中把 `android` 误当 system_server 的说明。
 
 - 当前工作区：Windows `D:\Files\Develop\Android\MultiProjectionFramework`，ADB 设备 `3B6F6JE910B4WVXT`（PKG110 / Android 15），已安装模块 v1.6.0；开始时 Git 工作区干净。
 - 发现 v1.6.0 `MultiSessionHook.onStartProjectionLocked` 在平移旧投影时写 `old.mToken=null`，但 `isActiveInTable` 以 `mToken!=null` 判断活跃。此处与“旧投影继续可用”目标冲突，待修复并真机复测。
