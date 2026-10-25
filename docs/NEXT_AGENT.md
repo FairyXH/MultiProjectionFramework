@@ -1,5 +1,11 @@
 # NEXT_AGENT.md — Agent 接力文档
 
+## [2026-10-25] 重启后第二次夸克截图触发进程被系统强制结束
+
+- 22:01:09 首次投影 task 1361 可见，VD 3 正常创建；22:01:20 第二次投影同一 task 不可见，VD 4 创建时系统日志先报 `Force stopping com.quark.browser ... from pid 5051 (system)`（20.221），旧策略直到 `notifyVirtualDisplayCreated`（20.232）才置前，已迟。事件日志确认 Quark 主进程及子进程均被系统 kill；没有 Quark Java FATAL 栈。
+- 提交 `a2697a4`：在投影 start 返回后、WMS 接受录制会话前处理后台自身 task；不可见且选“临时切回”时立即 moveTaskToFront，并在投影 stop 后仅当该 task 仍在前台时返回桌面；选“取消”或置前失败时提前停止投影。VD 回调只做状态记录与兜底取消，不再首次置前。
+- APK 已构建，**待安装并重启加载 Hook 后复测**。重点核对第二次触发是否还出现系统 `Force stopping`、夸克是否取帧、是否返回桌面；当前修复是依据上述时序的针对性调整，尚未宣称真机通过。
+
 ## [2026-10-25] 后台截图策略、规则编辑与界面更新
 
 - 真机 PKG110 (`3B6F6JE910B4WVXT`) 已安装最新 APK。PureShot 会漏掉部分悬浮窗和状态栏，录制范围以 MediaProjection 输出、WMS 日志为准。
