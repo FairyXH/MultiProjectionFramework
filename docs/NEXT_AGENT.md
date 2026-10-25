@@ -1,10 +1,16 @@
 # NEXT_AGENT.md — Agent 接力文档
 
-## [2026-10-25] 等待可见后仍失败：直接置前触发系统 force-stop
+## [2026-10-25] 后台夸克截图失败的外部强停根因已确认
+
+- 23:11:40.281 本模块发现夸克 task 1386 不可见；40.304 用 launcher Intent 临时切回。40.358 AMS Hook 记录 `forceStopPackageAsUser` 调用栈 `ihoi.pwby.oOOOoo.Oooo0o -> ...`，40.373 系统强停 `com.quark.browser`。本模块 1200ms 等待期间 task 被删除，截图取消。Quark 无 Java 崩溃；系统 exit reason 为 `USER REQUESTED / FORCE STOP`。
+- 从设备实际安装的 `tornaco.apps.shortx` APK 提取 dex，确认 `ihoi.pwby.oOOOoo.Oooo0o` 遍历 `AppPkg` 列表，对每个包调用 `ActivityManager.forceStopPackageAsUser`，等待 500ms 后还可能重杀。此前怀疑 Thanox 的判断已排除。问题来自 ShortX 的 `forceStopApp` 动作与临时切回策略冲突，延长 WMS 等待时间不能解决。
+- 提交 `4e8c66e` 修复失败提示：Toast 转到 system_server 主 Looper，避免 Binder 线程无 Looper 时提示自身抛异常。此改动尚需构建、安装和重启验证。接下来应查找并调整 ShortX 中针对夸克的强停自动化或在得到用户认可后实现明确限定的捕获窗口协调，先验证关闭该强停动作后是否恢复稳定截图。
+
+## [2026-10-25] 等待可见后仍失败：当时尚未定位 force-stop 调用方
 
 - 23:01:03 后台夸克 task 1371 `visible=false`。模块 03.394 调用 `moveTaskToFront`，系统 03.457 以 system_server PID 5098 `Force stopping com.quark.browser`，03.559 等待代码才观察到任务可见，投影 03.708 在建 VD 前停止。故延长等待并不能避免进程被杀。
-- 对照测试：按 Home 后用标准 launcher Intent 打开夸克，前后 PID 均为 21349，未出现 force-stop。提交 `90e6aa0` 改为通过包管理器的 launcher Intent 临时回到夸克，仍校验原 Task ID 可见后才继续录制；同时给 AMS forceStopPackage 系列方法加仅针对夸克的调用栈诊断。如果仍被系统强制结束，下一轮读取 `force-stop trace` 找到实际调用方。
-- 新 APK 已构建，**待安装重启后验证**。普通 launcher 测试只证明该入口在独立场景不杀进程，截图流程仍需真机验证。
+- 对照测试：按 Home 后用标准 launcher Intent 打开夸克，前后 PID 均为 21349，未出现 force-stop。提交 `90e6aa0` 改为通过包管理器的 launcher Intent 临时回到夸克，仍校验原 Task ID 可见后才继续录制；同时给 AMS forceStopPackage 系列方法加仅针对夸克的调用栈诊断。后续诊断已确认实际调用方是 ShortX，见上节。
+- 普通 launcher 测试只证明该入口在独立场景不杀进程；截图流程仍会触发 ShortX 强停。
 
 ## [2026-10-25] 后台置前需等待任务可见，第三次/隔一段时间仍失败
 
