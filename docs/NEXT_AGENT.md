@@ -1,5 +1,14 @@
 # NEXT_AGENT.md — Agent 接力文档
 
+## [2026-10-25 10:42] 并行测试：Token 层平移成功，但发现 B 停止连带 A 被 stop（新 bug）
+
+- **并行实测（A=模块 App full holdMs=30000，B=probe.a full holdMs=15000，B 在 A 录制 16s 后授权）**：
+  - LSPosed 日志证明 Token 层多会话生效：`10:39:35.039 multi: pkg=com.fairyxh.multiprojection started (table=1)` → `10:39:51.957 evict-pre: pkg=com.fairyxh.multiprojection moved to multi table (tokenLive=true, table=1)` → `10:39:51.961 multi: pkg=com.fairyxh.mpfw.probe.a started (table=2)`（A+B 并存）→ `10:39:52.017 stopProjectionLocked current: pkg=com.fairyxh.mpfw.probe.a stopped (table=1)`（B 停止只移除自己）。
+  - **但 A 最终 verdict=stopped、durationMs=16989、103 帧**：logcat `10:39:52.016` `MediaProjectionManagerService: Stopped active MediaProjection and dispatching stop to callbacks`，`MediaProjection(346) Dispatch stop` + `MediaProjection(32337) Dispatch stop`（B 和 A 都被 dispatch）→ **B 停止（current 分支走原生 proceed）连带 A 被服务端 stop**。
+  - 结论：`startProjectionLocked` 顶替问题已解决（evict-pre 平移、table=2、A 在 B 启动期间持续录制 16s/103 帧、无崩溃互踢）；但 **`stopProjectionLocked` current 分支走原生仍会连带表内投影**，'停止隔离'未达成。
+- **修复方向（未动手）**：让 current 分支也不走原生 proceed()，改为自定义：清单槽字段 + removeFromTable(proj) + invokeDispatchStop(proj)，避免 ColorOS 原生 stop 的连带 dispatch；需先反编译确认原生 stop 的连带机制（本地无 jadx 提取源码，旧环境 jadx/single/.../MediaProjectionManagerService.java 未同步到 Windows）。注意风险：不走原生可能漏掉 ColorOS ext stop / VD 释放等清理，需真机验证。
+- **已验证基线（本会话完成）**：system scope 生效（MultiSessionHook/AutoGrantHook/Diag installed）；fixed_choice 单应用解锁 capture_pass；四场景自测全过（full/choice/fixed_choice/cancel）；脚本 `run-device-self-test.ps1` 需用 `pwsh` 运行（已修 UTF-8）。设备报告 `projection-self-test.json`，日志证据 `artifacts/device-tests/multisession-log-20261025-1039.txt`。
+
 ## [2026-10-25 10:36] 第二次重启验证全部通过 + 自测脚本跑通
 
 - **第二次重启（用户手动）后 LSPosed 日志确认 system scope 生效**：`(system)[com.fairyxh.multiprojection,MPFw] Loaded in process=system` → `MultiSessionHook installed (4 core hooks)` → `AutoGrantHook installed` → `[Diag] server diagnostics installed`；运行中持续见 `[Diag] event=.. handleForegroundServicesChanged`。SystemUI 侧同样确认 `[RangeChoice] RangeChoiceHook installed: ...createOptionList`。**此前 scope 错填 `android` 的问题已解决（`scope.list` 用 `system`）。**
