@@ -439,9 +439,32 @@ public final class AutoGrantHook {
             showToast(ctx, "无法切回目标应用，本次单应用截图已取消");
             return false;
         }
+        if (!waitForTaskVisible(pkg, id, 1200L)) {
+            logW("task did not become visible before recording: pkg=" + pkg + " taskId=" + id);
+            showToast(ctx, "目标应用未及时显示，本次单应用截图已取消");
+            return false;
+        }
         sRaisedTasks.put(projection, id);
         logI("raised task before recording session: pkg=" + pkg + " taskId=" + id);
         return true;
+    }
+
+    private static boolean waitForTaskVisible(String pkg, int expectedTaskId, long timeoutMs) {
+        long deadline = android.os.SystemClock.uptimeMillis() + timeoutMs;
+        do {
+            Object task = findTask(pkg, false);
+            if (task != null && taskIdUnchecked(task) == expectedTaskId
+                    && Boolean.TRUE.equals(taskVisible(task))) {
+                android.os.SystemClock.sleep(80L);
+                return true;
+            }
+            android.os.SystemClock.sleep(40L);
+        } while (android.os.SystemClock.uptimeMillis() < deadline);
+        return false;
+    }
+
+    private static int taskIdUnchecked(Object task) {
+        try { return taskId(task); } catch (Throwable ignored) { return -1; }
     }
 
     /** consent 最终化后强制写回 task 会话，防止 ColorOS 方法内部再覆盖成整屏。 */
@@ -938,6 +961,10 @@ public final class AutoGrantHook {
 
     private static Boolean taskVisible(Object taskInfo) {
         try {
+            Object value = readTaskField(taskInfo, "isVisible", "isVisible");
+            if (value instanceof Boolean) return (Boolean) value;
+        } catch (Throwable ignored) { }
+        try {
             IBinder token = taskToken(taskInfo);
             if (token != null) {
                 Class<?> wcClass = Class.forName("com.android.server.wm.WindowContainer");
@@ -953,13 +980,7 @@ public final class AutoGrantHook {
         } catch (Throwable t) {
             logW("WMS task visibility read failed: " + t);
         }
-        try {
-            Object value = readTaskField(taskInfo, "isVisible", "isVisible");
-            return value instanceof Boolean ? (Boolean) value : null;
-        } catch (Throwable t) {
-            logW("task visibility read failed: " + t);
-            return null;
-        }
+        return null;
     }
 
     private static boolean moveTaskToFront(int id) {
