@@ -2,6 +2,7 @@ package com.fairyxh.multiprojection.ui;
 
 import android.content.Context;
 import android.content.ComponentName;
+import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Typeface;
 import android.util.TypedValue;
@@ -58,6 +59,14 @@ public final class HomeTab {
         // —— 设置卡 ——
         root.addView(iOSStyle.sectionTitle(c, "设置"));
         root.addView(buildSettingsCard(c));
+
+        root.addView(iOSStyle.sectionTitle(c, "录屏自测"));
+        LinearLayout testCard = iOSStyle.card(c);
+        TextView test = iOSStyle.cellTitle(c, "运行 MediaProjection 测试并查看报告  ›");
+        test.setPadding(0, iOSStyle.dp(c, 14), 0, iOSStyle.dp(c, 14));
+        test.setOnClickListener(v -> c.startActivity(new Intent(c, ProjectionSelfTestActivity.class)));
+        iOSStyle.addCell(testCard, test, true);
+        root.addView(testCard);
 
         // —— 快速开始卡 ——
         root.addView(iOSStyle.sectionTitle(c, "快速开始"));

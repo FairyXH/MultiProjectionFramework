@@ -10,6 +10,7 @@
 - 当前 LSPosed 日志文件为 `/data/adb/lspd/log/modules_2026-10-24T22:41:02.840548.log`，截至本次检查未检出 MPFw/MultiSession 条目。先确认模块是否实际启用、作用域与重启加载状态，再解释测试结果。
 - 仍需：编译日志改造、修复多会话状态、实现模块 App 自测与 JSON 报告、部署、真机执行范围/隔离矩阵。每个阶段完成后立即追加此文档和提交。
 - 自测基础已加入 `ProjectionSelfTestActivity`（可用 `ACTION_RUN` + `case=full|choice|fixed_choice` 从 ADB 启动），由同 APK 的 `CaptureService` 以普通第三方 App 身份请求授权并采样 VirtualDisplay 画面。结果追加至应用外部私有目录 `projection-self-test.json`，包含同意结果、VD id、帧耗时、非黑像素样本、停止回调与异常。Android 14+ FGS mediaProjection 权限/服务声明已加入 Manifest。该自测尚未编译/部署，且仅覆盖单客户端采样；跨包隔离仍需第二个独立客户端与运行验证。
+- 自测页已从首页卡片开放。用 JDK 17 `javac -encoding UTF-8 --release 17` + Android 37.1 `android.jar` 单独编译自测类通过；完整 Gradle APK 构建仍受 Windows loopback 错误阻断。
 
 > 新会话/新 Agent 先读本文件 + `docs/PROGRESS.md` + `docs/HOOK_POINTS.md` + `docs/ARCHITECTURE.md`，再动代码。
 

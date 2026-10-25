@@ -7,7 +7,7 @@ import android.app.NotificationManager;
 import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
-import android.graphics.ImageFormat;
+import android.graphics.PixelFormat;
 import android.hardware.display.DisplayManager;
 import android.hardware.display.VirtualDisplay;
 import android.media.Image;
@@ -184,7 +184,7 @@ public final class ProjectionSelfTestActivity extends Activity {
                 worker = new HandlerThread("MPFw-CaptureTest");
                 worker.start();
                 handler = new Handler(worker.getLooper());
-                reader = ImageReader.newInstance(width, height, ImageFormat.RGBA_8888, 2);
+                reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2);
                 reader.setOnImageAvailableListener(this::onImage, handler);
                 display = projection.createVirtualDisplay("MPFw-self-test", width, height,
                         intent.getIntExtra("density", 440),
