@@ -66,10 +66,20 @@ public final class ProjectionSelfTestActivity extends Activity {
         layout.addView(refresh);
         setContentView(layout);
         showReport();
-        String requested = getIntent().getStringExtra(EXTRA_CASE);
-        if (ACTION_RUN.equals(getIntent().getAction()) && requested != null) {
+        runIntent(getIntent());
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        runIntent(intent);
+    }
+
+    private void runIntent(Intent intent) {
+        String requested = intent.getStringExtra(EXTRA_CASE);
+        if (ACTION_RUN.equals(intent.getAction()) && requested != null)
             status.post(() -> runCase(requested));
-        }
     }
 
     private void addButton(LinearLayout parent, String label, String caseName) {

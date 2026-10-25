@@ -7,6 +7,7 @@
 - **部署阻断**：本地手工构建的同包 APK 已可生成，但签名 SHA-256 `fd91baa8...` 与设备已安装 v1.6.0 的 `0ce9df75...` 不一致，无法直接覆盖安装；尚未卸载原模块。LSPosed 数据库 `modules_state` 对本模块 `enabled=0`，作用域含 `android` / `com.android.systemui`。当前无法验证 Hook。原 Ubuntu 构建环境/签名密钥尚未找到。
 - 用户提供 `D:\Files\Develop\Android\keystore\ZhangKey.jks` 和 Key信息.txt；仅用于比对证书，SHA-256 为 `4a306d5b...`，仍不匹配已安装模块。已请求原 debug.keystore 或备份后重装方案。
 - 自测 JSON 增加 `verdict`、`projectionAcquired`、`virtualDisplayCreated`、`scopeVerified=false`；结束时先停止投影再延时写报告，使 `onStop` 回调有机会入报告。`scopeVerified=false` 明确当前公共 API 的帧采样不能单独证明整屏/单应用范围。21 个 Java 源文件用 JDK 17 + Android 37.1 + libxposed API 102 手工编译通过；尚未真机执行新版本。
+- **真机 10:18**：以用户提供的 ZhangKey.jks 手工编译/签名同包 v1.6.5-manual，设备内核允许 `adb install -r` 跨签名覆盖，保留原数据。模块 App 内自测 `full` 成功：`virtualDisplayId=4`、1 帧、327/420 非黑样本、`callbackStop=true`，报告位于 `/sdcard/Android/data/com.fairyxh.multiprojection/files/projection-self-test.json`。启动第二个 case 时发现 Android 把 intent 发给顶部旧 Activity 而未重新 `onCreate`，新增 `onNewIntent` 处理；待重建复测。当前 LSPosed 仍 disabled，Hook 未验证。
 
 - 当前工作区：Windows `D:\Files\Develop\Android\MultiProjectionFramework`，ADB 设备 `3B6F6JE910B4WVXT`（PKG110 / Android 15），已安装模块 v1.6.0；开始时 Git 工作区干净。
 - 发现 v1.6.0 `MultiSessionHook.onStartProjectionLocked` 在平移旧投影时写 `old.mToken=null`，但 `isActiveInTable` 以 `mToken!=null` 判断活跃。此处与“旧投影继续可用”目标冲突，待修复并真机复测。
