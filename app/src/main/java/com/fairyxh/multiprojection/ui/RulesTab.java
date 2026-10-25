@@ -184,6 +184,7 @@ public final class RulesTab {
         final EditText pkgInput = new EditText(ctx);
         pkgInput.setHint("申请包名（发起录屏的 App）");
         pkgInput.setSingleLine(true);
+        styleInput(pkgInput);
         if (original != null) pkgInput.setText(original.appPkg);
         form.addView(pkgInput);
         TextView chooseApp = iOSStyle.actionRow(ctx, "从已安装应用中选择", "");
@@ -195,6 +196,7 @@ public final class RulesTab {
         final EditText targetInput = new EditText(ctx);
         targetInput.setHint("目标包名（仅单应用-自定义时填写）");
         targetInput.setSingleLine(true);
+        styleInput(targetInput);
         if (original != null && original.targetPkg != null) targetInput.setText(original.targetPkg);
         form.addView(targetInput);
         TextView chooseTarget = iOSStyle.actionRow(ctx, "选择目标应用", "");
@@ -263,6 +265,17 @@ public final class RulesTab {
 
     private static boolean validPackage(String pkg) {
         return pkg != null && pkg.matches("[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)+");
+    }
+
+    private void styleInput(EditText input) {
+        input.setTextColor(iOSStyle.TEXT);
+        input.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        input.setBackground(iOSStyle.inputBg(ctx));
+        input.setPadding(iOSStyle.dp(ctx, 12), 0, iOSStyle.dp(ctx, 12), 0);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, iOSStyle.dp(ctx, 44));
+        params.bottomMargin = iOSStyle.dp(ctx, 8);
+        input.setLayoutParams(params);
     }
 
     private static String labelOf(int mode) {

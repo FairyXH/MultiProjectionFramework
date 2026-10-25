@@ -71,10 +71,11 @@ public final class SettingsTab {
             if (CaptureSettings.save(context, mode)) {
                 refreshPolicy();
             } else {
-                new AlertDialog.Builder(context)
+                AlertDialog dialog = new AlertDialog.Builder(context)
                         .setTitle("保存失败")
                         .setMessage("无法写入系统设置。请检查模块的 Root 授权后重试。")
-                        .setPositiveButton("好的", null).show();
+                        .setPositiveButton("好的", null).create();
+                iOSStyle.showDialog(dialog);
             }
         });
         iOSStyle.addCell(policyCard, row, last);
