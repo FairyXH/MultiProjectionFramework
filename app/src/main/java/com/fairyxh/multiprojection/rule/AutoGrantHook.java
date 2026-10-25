@@ -324,11 +324,24 @@ public final class AutoGrantHook {
     }
 
     /** 为命中规则投影预置 ContentRecordingSession（免弹窗分支创建的投影 mSession=null，VD 创建会失败）。
-     *  整屏 -> createDisplaySession(0)；单应用 -> createTaskSession(前台目标 task)。 */
+     *  整屏 -> createDisplaySession(0)；单应用-自定义 -> createTaskSession(目标 task)；
+     *  单应用-自身 -> 有自身 task 则录自身，无 task（悬浮窗/后台 service）回退整屏会话（悬浮窗搜题场景）。 */
     private static void injectContentSession(Object projection, Class<?> projectionCls, Class<?> crsCls,
                                              RulesConfig.Rule rule) throws Throwable {
-        injectContentSession(projection, projectionCls, crsCls,
-                rule.mode == RulesConfig.MODE_FULL_SCREEN ? null : RulesConfig.effectiveTargetPkg(rule));
+        if (rule.mode == RulesConfig.MODE_FULL_SCREEN) {
+            injectContentSession(projection, projectionCls, crsCls, (String) null);
+            return;
+        }
+        String target = RulesConfig.effectiveTargetPkg(rule);
+        if (target != null && !target.isEmpty() && findTask(target, false) != null) {
+            injectContentSession(projection, projectionCls, crsCls, target);
+        } else if (rule.mode == RulesConfig.MODE_SINGLE_SELF) {
+            // 自身没有可录页面任务（悬浮窗/后台）-> 整屏会话，满足悬浮窗搜题需求
+            logI("single_self no app task, fallback to display session: target=" + target);
+            injectContentSession(projection, projectionCls, crsCls, (String) null);
+        } else {
+            logW("single_target no task for target=" + target);
+        }
     }
 
     /** 按目标包名注入 ContentRecordingSession；targetPkg 为 null/空 时注入整屏 display session。 */
@@ -484,13 +497,15 @@ public final class AutoGrantHook {
      * 视为“不确定”，回退原生授权窗，禁止 auto-grant 落成整屏录制。
      */
     private static boolean isRuleReady(RulesConfig.Rule rule) {
-            if (rule.mode == RulesConfig.MODE_FULL_SCREEN) return true;
+        if (rule.mode == RulesConfig.MODE_FULL_SCREEN) return true;
         String target = RulesConfig.effectiveTargetPkg(rule);
         if (target == null || target.isEmpty()) return false;
-        // 单应用-自身：目标就是申请方自身（必然在运行），允许后台任务；
-        // 单应用-自定义：要求目标任务可见可录，否则视为不确定回退原生授权窗。
-        boolean onlyVisible = rule.mode == RulesConfig.MODE_SINGLE_TARGET;
-        return findTask(target, onlyVisible) != null;
+        if (rule.mode == RulesConfig.MODE_SINGLE_TARGET) {
+            // 单应用-自定义：要求目标可见可录，否则视为不确定回退原生授权窗
+            return findTask(target, true) != null;
+        }
+        // 单应用-自身：申请方必然在运行；无可录任务时由注入层回退整屏会话
+        return true;
     }
 
     private static Object findForegroundTask(String targetPkg) {
@@ -535,6 +550,8 @@ public final class AutoGrantHook {
                     return t;
                 }
             }
+            logI("findTask no match: pkg=" + targetPkg + " onlyVisible=" + onlyVisible
+                    + " tasks=" + tasks.size());
             return null;
         } catch (Throwable t) {
             logW("findTask failed: " + t);

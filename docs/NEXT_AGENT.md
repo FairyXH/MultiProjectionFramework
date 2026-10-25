@@ -641,6 +641,11 @@ export GRADLE_USER_HOME=/opt/gradle-home
 
 ### 过渡与验证
 - 已装新包；/data/misc 置 `[]`（旧运行 hook 读到空规则 → 立即恢复原生弹窗，不再整屏自动授权）。
+- **单应用-自身语义修正（commit 待填）**：夸克悬浮窗搜题时夸克任务 `visible=false`（后台），
+  getTasks 仍查不到 → 无法建 Task 会话。现改为：单应用-自身恒就绪（申请方必然在运行），
+  有 task 则录自身，**无任务（悬浮窗/后台）回退整屏会话**——悬浮窗搜题自动授权不弹窗；
+  单应用-自定义仍要求目标可见可录，不确定回退原生授权窗。
+- findTask 增加“no match”诊断日志（tasks 数），便于继续排查 getTasks 返回集。
 - ⏳ 重启后新 hook 读 /data/system：桌面触发搜题酱 → 应见日志
   `single-app target not ready, fallback to native dialog` + 原生授权窗；
   微信安装并前台时 → 应见 `auto-grant hit` + `injected content session: target=com.tencent.mm`。
