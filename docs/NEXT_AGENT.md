@@ -1,5 +1,16 @@
 # NEXT_AGENT.md — Agent 接力文档
 
+## [2026-10-25 10:28] 立即接力：额度低，用户要求先写接力
+
+- 用户要求：检测器必须在模块 App `com.fairyxh.multiprojection` 内，同包兼具普通第三方 MediaProjection 客户端与 LSPosed 模块；逐 App 自由选择全屏/单应用，独立且互不顶掉，固定整屏请求允许选单应用而请求方仍认为整屏；自测覆盖常见场景并生成报告。此目标**尚未全部验证/达成**，不得宣称完成。
+- 用户刚刚**第二次手动重启完成**，用于应用新 `system` scope。此前首次重启日志证明 SystemUI 加载了 `RangeChoiceHook`，但 system_server 没加载模块；原因已定位为 LSPosed scope 错填 `android` 而非 `system`。已改 `scope.list`、安装新 APK，Manager 截图显示 `系统框架 (system)` 已勾选。**下一步优先用 ADB 查看第二次重启后的最新 `/data/adb/lspd/log/modules_*.log`，确认 `(system)[com.fairyxh.multiprojection`、`MultiSessionHook installed`、`RangeChoiceHook installed`，检查异常。** 当前尚未读取第二次重启日志。
+- 用户授权以后可直接执行 `adb reboot`，**但每次执行后必须暂停会话、等待用户下一条指令**；不要在同一会话继续等待或测试。此前两次重启是用户手动执行。
+- Windows Gradle `--console=plain --no-daemon` 在任务前失败，`Unable to establish loopback connection`；提供 `scripts/build-manual-apk.ps1`（JDK17、Android SDK 37.1、libxposed API102、用户 `D:\Files\Develop\Android\keystore\ZhangKey.jks` 签名），产出 `artifacts/manual/mpfw-current.apk`，已真机跨签名 `adb install -r` 成功（设备内核支持），版本 `1.6.5-manual` code 65。`Key信息.txt` 的凭据仅在脚本进程内读取，不要输出。Android App 原已安装签名与 ZhangKey 不同，但覆盖安装确实成功。
+- 真机首次重启前基线：模块 App 自测 `full`、`choice`、`fixed_choice` 均捕获非黑帧，`callbackStop=true`；`choice` 通过系统 Task Picker 选临时 `MPFw Probe a` 成功。固定整屏请求的下拉列表 `单个应用 enabled=false`（Hook 未激活时）；取消授权写入 JSON。此前 `PROJECT_MEDIA` app-op 是 allow，使授权弹窗瞬时返回；每轮若要看到弹窗先 `adb shell appops set com.fairyxh.multiprojection PROJECT_MEDIA default`，再 force-stop 模块 App。报告在 `/sdcard/Android/data/com.fairyxh.multiprojection/files/projection-self-test.json` 和新汇总文件 `projection-self-test-summary.json`。
+- 第二次重启前已新增自测持续录制 `holdMs`（上限 30 秒）以观察并行状态；`scripts/run-device-self-test.ps1` 刚新增、尚未执行。它用 ADB 驱动四个场景并输出 `artifacts/device-tests` 报告，默认单应用目标任务是仍安装在手机上的临时 `MPFw Probe a`。先审查/修复脚本再运行；不能把 fixture 当正式检测器。`scopeVerified=false` 表明现有自测只验证帧与回调，尚不能证明真实捕获范围或对其他 App 不可检测。
+- 旧设备问题：Thanox 曾阻断临时探针 `CaptureService`（`startForegroundService()` 返回 null），模块 App 自测服务在真机可成功启动。不要把探针的失败误归因于模块。
+- 未完成：重启后验证 `system` Hook；固定整屏单应用选择并取帧；两客户端并行不互踢及停止隔离；真实画面范围/不可检测性证据；更多异常、取消、重复授权、轮换等自动化场景；整理正式测试报告。代码提交已按逻辑分块，接力前工作区仍有新脚本待提交。
+
 ## [2026-10-25] 本机 ADB 复测与日志改造（进行中）
 
 - **最新约束**：正式检测器必须在模块 App `com.fairyxh.multiprojection` 内；它作为普通第三方 App 申请录屏，同一 APK 在 LSPosed 激活后提供 Hook。临时 `probe.a/b` 仅用于诊断授权链路，不是交付入口。
