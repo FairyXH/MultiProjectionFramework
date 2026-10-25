@@ -269,6 +269,8 @@ public final class AutoGrantHook {
                                 && rule.mode == RulesConfig.MODE_SINGLE_SELF) {
                             Object task = findTask(pkg, false);
                             Boolean visible = task == null ? null : taskVisible(task);
+                            logI("capture task visibility: pkg=" + pkg + " taskId="
+                                    + (task == null ? -1 : taskId(task)) + " visible=" + visible);
                             if (Boolean.FALSE.equals(visible)) {
                                 int id = taskId(task);
                                 if (id >= 0 && moveTaskToFront(id)) {
@@ -895,6 +897,22 @@ public final class AutoGrantHook {
     }
 
     private static Boolean taskVisible(Object taskInfo) {
+        try {
+            IBinder token = taskToken(taskInfo);
+            if (token != null) {
+                Class<?> wcClass = Class.forName("com.android.server.wm.WindowContainer");
+                Method fromBinder = wcClass.getDeclaredMethod("fromBinder", IBinder.class);
+                fromBinder.setAccessible(true);
+                Object container = fromBinder.invoke(null, token);
+                if (container != null) {
+                    Method requested = wcClass.getDeclaredMethod("isVisibleRequested");
+                    requested.setAccessible(true);
+                    return (Boolean) requested.invoke(container);
+                }
+            }
+        } catch (Throwable t) {
+            logW("WMS task visibility read failed: " + t);
+        }
         try {
             Object value = readTaskField(taskInfo, "isVisible", "isVisible");
             return value instanceof Boolean ? (Boolean) value : null;
