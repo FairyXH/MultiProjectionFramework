@@ -33,8 +33,8 @@ public final class PrinciplesTab {
         root.addView(iOSStyle.sectionTitle(c, "录制范围模式"));
         LinearLayout card2 = iOSStyle.card(c);
         iOSStyle.addCell(card2, modeRow(c, "0 · 整屏", "录制整个屏幕所有内容（默认）"), false);
-        iOSStyle.addCell(card2, modeRow(c, "1 · 单应用-自身", "只录制申请方自己的窗口"), false);
-        iOSStyle.addCell(card2, modeRow(c, "2 · 单应用-自定义", "只录制你指定的某个目标应用窗口"), true);
+        iOSStyle.addCell(card2, modeRow(c, "1 · 单应用-自身", "录制申请方任务；后台行为由设置决定"), false);
+        iOSStyle.addCell(card2, modeRow(c, "2 · 单应用-自定义", "录制指定应用的可见任务"), true);
         root.addView(card2);
 
         // —— 与隐私模块的共存 ——

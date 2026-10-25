@@ -47,7 +47,7 @@ public final class AboutTab {
         LinearLayout card1 = iOSStyle.card(c);
         iOSStyle.addCell(card1, infoRow(c, "版本", com.fairyxh.multiprojection.BuildConfig.VERSION_NAME), false);
         iOSStyle.addCell(card1, infoRow(c, "框架", "libxposed API 102"), false);
-        iOSStyle.addCell(card1, infoRow(c, "作用域", "android + com.android.systemui"), true);
+        iOSStyle.addCell(card1, infoRow(c, "作用域", "system + com.android.systemui"), true);
         root.addView(card1);
 
         // 技术说明
@@ -59,9 +59,9 @@ public final class AboutTab {
                         + "深度接管 MediaProjectionManagerService 的授权与会话链路：\n\n"
                         + "· 拦截 App 的录屏授权请求，命中规则即自动放行；\n"
                         + "· 按规则注入整屏 / 单应用录制会话；\n"
-                        + "· 支持多路投影会话并行；\n"
+                        + "· 隔离多个投影的授权与停止生命周期；\n"
                         + "· 规则文件经 su 同步到 /data/system/mpfw/，\n"
-                        + "   system_server 直读，重启立即可用。\n\n"
+                        + "   system_server 直读，保存后立即生效。\n\n"
                         + "仅注入系统进程，绝不注入任何第三方 App。");
         body.setTextColor(iOSStyle.TEXT_SECONDARY);
         body.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
