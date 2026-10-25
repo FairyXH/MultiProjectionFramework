@@ -51,6 +51,9 @@ public final class AutoGrantHook {
     /** 已注入 task 会话的投影（弱引用），consent 最终化时据此保留单应用范围。 */
     private static final java.util.Map<Object, Object> sInjectedTaskSessions =
             java.util.Collections.synchronizedMap(new java.util.WeakHashMap<Object, Object>());
+    /** 后台自身任务临时置前的投影；停止时仅在任务仍位于前台时返回桌面。 */
+    private static final java.util.Map<Object, Integer> sRaisedTasks =
+            java.util.Collections.synchronizedMap(new java.util.WeakHashMap<Object, Integer>());
     /** 最近一次自动授权的投影（串行使用，consent 晚到回调时定位用）。 */
     private static volatile Object sLastAutoGrantProjection;
 
@@ -241,10 +244,44 @@ public final class AutoGrantHook {
                         } catch (Throwable t) {
                             logI("projection.stop: pkg=" + pkgOfProjection(thiz) + " (state read fail: " + t + ")");
                         }
-                        return chain.proceed();
+                        Object result = chain.proceed();
+                        Integer raisedTaskId = sRaisedTasks.remove(thiz);
+                        if (raisedTaskId != null) restoreHomeIfTaskStillFront(raisedTaskId);
+                        return result;
                     });
         } catch (Throwable t) {
             logW("hook MediaProjection.stop failed: " + t);
+        }
+
+        try {
+            final Method virtualDisplayCreated = projection.getDeclaredMethod("notifyVirtualDisplayCreated", int.class);
+            virtualDisplayCreated.setAccessible(true);
+            sApi.hook(virtualDisplayCreated)
+                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .intercept(chain -> {
+                        Object result = chain.proceed();
+                        Object thiz = chain.getThisObject();
+                        Object session = sInjectedTaskSessions.get(thiz);
+                        String pkg = pkgOfProjection(thiz);
+                        android.content.Context ctx = sResolvedContext != null ? sResolvedContext : sContext;
+                        RulesConfig.Rule rule = ctx == null ? null : RuleStore.findRule(ctx, pkg);
+                        if (session != null && rule != null
+                                && rule.mode == RulesConfig.MODE_SINGLE_SELF) {
+                            Object task = findTask(pkg, false);
+                            Boolean visible = task == null ? null : taskVisible(task);
+                            if (Boolean.FALSE.equals(visible)) {
+                                int id = taskId(task);
+                                if (id >= 0 && moveTaskToFront(id)) {
+                                    sRaisedTasks.put(thiz, id);
+                                    logI("raised invisible capture task: pkg=" + pkg
+                                            + " taskId=" + id);
+                                }
+                            }
+                        }
+                        return result;
+                    });
+        } catch (Throwable t) {
+            logW("hook notifyVirtualDisplayCreated failed: " + t);
         }
 
         // 5. 保留单应用 task 会话：ColorOS 的 setReviewedConsentSessionLocked 是 1 参版本
@@ -855,6 +892,61 @@ public final class AutoGrantHook {
         } catch (Throwable t) {
             return -1;
         }
+    }
+
+    private static Boolean taskVisible(Object taskInfo) {
+        try {
+            Object value = readTaskField(taskInfo, "isVisible", "isVisible");
+            return value instanceof Boolean ? (Boolean) value : null;
+        } catch (Throwable t) {
+            logW("task visibility read failed: " + t);
+            return null;
+        }
+    }
+
+    private static boolean moveTaskToFront(int id) {
+        long identity = android.os.Binder.clearCallingIdentity();
+        try {
+            Object atms = getActivityTaskService();
+            if (atms == null) return false;
+            for (Method method : atms.getClass().getMethods()) {
+                if ("moveTaskToFront".equals(method.getName())
+                        && method.getParameterCount() == 5) {
+                    method.invoke(atms, null, "android", id, 0, null);
+                    return true;
+                }
+            }
+            logW("moveTaskToFront(5) unavailable");
+        } catch (Throwable t) {
+            logW("moveTaskToFront failed: taskId=" + id + " #" + t);
+        } finally {
+            android.os.Binder.restoreCallingIdentity(identity);
+        }
+        return false;
+    }
+
+    private static void restoreHomeIfTaskStillFront(int raisedTaskId) {
+        android.content.Context ctx = sResolvedContext != null ? sResolvedContext : sContext;
+        if (ctx == null) return;
+        new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
+            try {
+                Object atms = getActivityTaskService();
+                Method getTasks = findGetTasksMethod(atms == null ? null : atms.getClass());
+                if (getTasks == null) return;
+                List<?> visible = (List<?>) getTasks.invoke(atms, 1, true, false, -1);
+                if (visible == null || visible.isEmpty() || taskId(visible.get(0)) != raisedTaskId) {
+                    logI("skip home restore: capture task no longer front, taskId=" + raisedTaskId);
+                    return;
+                }
+                android.content.Intent home = new android.content.Intent(android.content.Intent.ACTION_MAIN);
+                home.addCategory(android.content.Intent.CATEGORY_HOME);
+                home.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+                ctx.startActivity(home);
+                logI("restored home after background capture: taskId=" + raisedTaskId);
+            } catch (Throwable t) {
+                logW("restore home failed: taskId=" + raisedTaskId + " #" + t);
+            }
+        });
     }
 
     // ---- 日志 ----
