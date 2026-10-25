@@ -343,9 +343,9 @@ public final class AutoGrantHook {
                 return;
             }
         } else {
-            Object taskInfo = findForegroundTask(targetPkg);
+            Object taskInfo = findTask(targetPkg, false);
             if (taskInfo == null) {
-                logW("no foreground task for target=" + targetPkg);
+                logW("no task for target=" + targetPkg);
                 return;
             }
             IBinder token = taskToken(taskInfo);
@@ -484,13 +484,24 @@ public final class AutoGrantHook {
      * 视为“不确定”，回退原生授权窗，禁止 auto-grant 落成整屏录制。
      */
     private static boolean isRuleReady(RulesConfig.Rule rule) {
-        if (rule.mode == RulesConfig.MODE_FULL_SCREEN) return true;
+            if (rule.mode == RulesConfig.MODE_FULL_SCREEN) return true;
         String target = RulesConfig.effectiveTargetPkg(rule);
         if (target == null || target.isEmpty()) return false;
-        return findForegroundTask(target) != null;
+        // 单应用-自身：目标就是申请方自身（必然在运行），允许后台任务；
+        // 单应用-自定义：要求目标任务可见可录，否则视为不确定回退原生授权窗。
+        boolean onlyVisible = rule.mode == RulesConfig.MODE_SINGLE_TARGET;
+        return findTask(target, onlyVisible) != null;
     }
 
     private static Object findForegroundTask(String targetPkg) {
+        return findTask(targetPkg, true);
+    }
+
+    /**
+     * 查询目标包对应的 task。onlyVisible=true 时只返回可见任务（Task 录制才有画面）；
+     * false 时含后台任务（用于“单应用-自身”，申请方自己必然可录）。
+     */
+    private static Object findTask(String targetPkg, boolean onlyVisible) {
         try {
             Method getService = android.app.ActivityManager.class.getMethod("getService");
             Object atms = getService.invoke(null);
@@ -509,7 +520,7 @@ public final class AutoGrantHook {
                 logW("getTasks(4) not found on IActivityTaskManager");
                 return null;
             }
-            List<?> tasks = (List<?>) getTasks.invoke(atms, 100, true, false, -1);
+            List<?> tasks = (List<?>) getTasks.invoke(atms, 100, onlyVisible, false, -1);
             if (tasks == null) return null;
             for (Object t : tasks) {
                 Object top = topActivity(t);
@@ -526,7 +537,7 @@ public final class AutoGrantHook {
             }
             return null;
         } catch (Throwable t) {
-            logW("findForegroundTask failed: " + t);
+            logW("findTask failed: " + t);
             return null;
         }
     }
