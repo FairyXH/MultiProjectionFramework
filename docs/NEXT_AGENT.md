@@ -1,5 +1,11 @@
 # NEXT_AGENT.md — Agent 接力文档
 
+## [2026-10-25] 后台重复截图偶发无帧：不可见 task 处理待设备验证
+
+- 用户验证上一修复：夸克退到桌面第一次能截到自身，微信小窗覆盖夸克前台时截图只含夸克；但在桌面第二次截图有时失败。PureShot 截屏不反映完整悬浮窗/状态栏，范围判断以夸克输出为准。
+- `modules_2026-10-25T21:31:13.985188.log` 记录 21:33:16、21:33:39、21:33:58 三次请求，每次均是新投影、新 VD（3/4/5），WMS 收到 `RECORD_CONTENT_TASK`；第二次约 7 秒后由夸克主动 stop。未见 token 复用或旧 VD 残留。`ContentRecorder.onVisibleRequestedChanged(false)` 会隐藏 task 镜像层，后台 task 稳定不可见时可能无帧。
+- 用户选择的后台处理：临时将夸克任务切到前台完成截图，然后回桌面。提交 `c83dcbc`：仅 `MODE_SINGLE_SELF` 且 task 明确不可见时，在 VD 建成后 `moveTaskToFront`；投影停止时，若前台仍是被模块置前的任务，则启动 HOME。夸克已可见时不切换。APK 构建通过；需安装重启后验证后台连续两次截图、前台叠微信小窗、用户中途切换 App 的恢复保护。
+
 ## [2026-10-25] 首次前置替换导致夸克无帧：补齐 task 会话最终化（待重启实测）
 
 - 重启后夸克两次截图失败。`artifacts/device-tests/modules-single-app-failure-20261025.log`：`21:28:36.861` 首次向 WMS 发送的已是 task session，但它仍为 `virtualDisplayId=-1, waitingForConsent=true`；虚拟显示回调随后发送 `virtualDisplayId=3, waitingForConsent=true`。WMS 因仍等待授权而不启动镜像，夸克约 0.7 秒后主动 stop/retry。PureShot 会排除部分悬浮窗和状态栏，后续范围验证应以夸克实际输出图像为准。
