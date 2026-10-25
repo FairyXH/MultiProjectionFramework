@@ -49,8 +49,8 @@ public final class AutoGrantHook {
     /** 已确认可用的 Context（首次成功解析后缓存，避免反复反射）。 */
     private static volatile android.content.Context sResolvedContext;
     /** 已注入 task 会话的投影（弱引用），consent 最终化时据此保留单应用范围。 */
-    private static final java.util.Set<Object> sInjectedTaskSessions =
-            java.util.Collections.newSetFromMap(new java.util.WeakHashMap<Object, Boolean>());
+    private static final java.util.Map<Object, Object> sInjectedTaskSessions =
+            java.util.Collections.synchronizedMap(new java.util.WeakHashMap<Object, Object>());
 
     private AutoGrantHook() {}
 
@@ -244,66 +244,41 @@ public final class AutoGrantHook {
             logW("hook MediaProjection.stop failed: " + t);
         }
 
-        // 5. 保留单应用 task 会话：AOSP setReviewedConsentSessionLocked 免弹窗 consent
-        //    最终化时固定用 createDisplaySession(0) 覆盖 mSession，导致单应用被录成整屏。
-        //    拦截该方法，把入参换成我们注入的 task 会话，让系统按 task 完成最终化。
-        try {
-            Method reviewed = null;
-            for (Method m : serverCls.getDeclaredMethods()) {
-                if ("setReviewedConsentSessionLocked".equals(m.getName()) && m.getParameterCount() == 2) {
-                    reviewed = m;
-                    break;
-                }
+        // 5. 保留单应用 task 会话：ColorOS 的 setReviewedConsentSessionLocked 是 1 参版本
+        //    （参数只有 ContentRecordingSession），免弹窗 consent 最终化会把会话改成整屏。
+        //    拦截它和 setContentRecordingSession，把入参换回我们注入的 task 会话。
+        Method reviewed1 = null;
+        for (Method m : serverCls.getDeclaredMethods()) {
+            if ("setReviewedConsentSessionLocked".equals(m.getName()) && m.getParameterCount() == 1
+                    && "android.view.ContentRecordingSession".equals(m.getParameterTypes()[0].getName())) {
+                reviewed1 = m;
+                break;
             }
-            if (reviewed == null) {
-                StringBuilder candidates = new StringBuilder();
-                for (Method m : serverCls.getDeclaredMethods()) {
-                    String n = m.getName();
-                    if (n.contains("Consent") || n.contains("Reviewed") || n.contains("Session")) {
-                        candidates.append(m).append("; ");
-                    }
-                }
-                logW("setReviewedConsentSessionLocked not found, candidates: " + candidates);
-            } else {
-                reviewed.setAccessible(true);
-                sApi.hook(reviewed)
-                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                        .intercept(chain -> {
-                            try {
-                                Object[] args = chain.getArgs() == null ? null : chain.getArgs().toArray();
-                                Object proj = args != null && args.length > 0 ? args[0] : null;
-                                if (proj != null && sInjectedTaskSessions.contains(proj)) {
-                                    Object ours = fieldFromChain(proj, "mSession");
-                                    if (ours != null && args != null && args.length > 1) {
-                                        logI("preserve injected task session: " + pkgOfProjection(proj));
-                                        args[1] = ours;
-                                        try {
-                                            Method pw = null;
-                                            for (Method m : chain.getClass().getMethods()) {
-                                                if ("proceedWith".equals(m.getName())) {
-                                                    pw = m;
-                                                    break;
-                                                }
-                                            }
-                                            if (pw != null) {
-                                                pw.setAccessible(true);
-                                                return pw.invoke(chain, (Object) args);
-                                            }
-                                        } catch (Throwable t) {
-                                            logW("proceedWith failed, fallback plain proceed: " + t);
-                                        }
-                                    }
-                                }
-                                return chain.proceed();
-                            } catch (Throwable t) {
-                                logW("consent-preserve handler failed: " + t);
-                                return chain.proceed();
-                            }
-                        });
-                logI("consent-preserve hook installed: " + reviewed);
+        }
+        if (reviewed1 != null) {
+            reviewed1.setAccessible(true);
+            sApi.hook(reviewed1)
+                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .intercept(chain -> interceptConsentSession(chain));
+            logI("consent-preserve hook installed (reviewed, 1-arg): " + reviewed1);
+        }
+        Method setCrs = null;
+        for (Method m : serverCls.getDeclaredMethods()) {
+            if ("setContentRecordingSession".equals(m.getName()) && m.getParameterCount() == 1
+                    && "android.view.ContentRecordingSession".equals(m.getParameterTypes()[0].getName())) {
+                setCrs = m;
+                break;
             }
-        } catch (Throwable t) {
-            logW("hook setReviewedConsentSessionLocked failed: " + t);
+        }
+        if (setCrs != null) {
+            setCrs.setAccessible(true);
+            sApi.hook(setCrs)
+                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .intercept(chain -> interceptConsentSession(chain));
+            logI("consent-preserve hook installed (setContentRecordingSession): " + setCrs);
+        }
+        if (reviewed1 == null && setCrs == null) {
+            logW("no consent session hook available; candidates logged above");
         }
     }
 
@@ -316,6 +291,71 @@ public final class AutoGrantHook {
         } catch (Throwable t) {
             logW("showToast failed: " + t);
         }
+    }
+
+    /** consent 最终化拦截：把我们注入的 task 会话换回入参，避免被整屏会话覆盖。 */
+    private static Object interceptConsentSession(Object chainObj) {
+        try {
+            Object argsObj = chainObj.getClass().getMethod("getArgs").invoke(chainObj);
+            Object[] args = argsObj == null ? null : ((java.util.List<?>) argsObj).toArray();
+            Object proj = currentConsentProjection(chainObj.getClass().getMethod("getThisObject").invoke(chainObj));
+            Object ours = proj == null ? null : sInjectedTaskSessions.get(proj);
+            if (ours == null) {
+                // 兜底：扫描已注入的投影中 waitingForConsent 的那一个
+                synchronized (sInjectedTaskSessions) {
+                    for (java.util.Map.Entry<Object, Object> e : sInjectedTaskSessions.entrySet()) {
+                        Object s = fieldFromChain(e.getKey(), "mSession");
+                        if (s != null) {
+                            try {
+                                Object w = s.getClass().getMethod("isWaitingForConsent").invoke(s);
+                                if (Boolean.TRUE.equals(w)) { proj = e.getKey(); ours = e.getValue(); break; }
+                            } catch (Throwable ignored) { }
+                        }
+                    }
+                }
+            }
+            if (ours != null && args != null && args.length > 0 && args[0] != ours) {
+                logI("preserve injected task session: " + pkgOfProjection(proj));
+                args[0] = ours;
+                Object r = proceedWithArgs(chainObj, args);
+                if (r != null) return r;
+            }
+            return chainObj.getClass().getMethod("proceed").invoke(chainObj);
+        } catch (Throwable t) {
+            try { return chainObj.getClass().getMethod("proceed").invoke(chainObj); }
+            catch (Throwable t2) { return null; }
+        }
+    }
+
+    /** 从 MediaProjectionManagerService 实例取当前 consent 投影（mProjectionGrant.getProjection()）。 */
+    private static Object currentConsentProjection(Object svc) {
+        if (svc == null) return null;
+        try {
+            Object grant = fieldFromChain(svc, "mProjectionGrant");
+            if (grant == null) return null;
+            try {
+                Method m = grant.getClass().getMethod("getProjection");
+                return m.invoke(grant);
+            } catch (NoSuchMethodException ignored) {
+            }
+            return fieldFromChain(grant, "mProjection");
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** 尝试带参继续（proceedWith）；不支持时返回 null。 */
+    private static Object proceedWithArgs(Object chainObj, Object[] args) {
+        try {
+            for (Method m : chainObj.getClass().getMethods()) {
+                if ("proceedWith".equals(m.getName())) {
+                    m.setAccessible(true);
+                    return m.invoke(chainObj, (Object) args);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
     }
 
     /** 从 MediaProjection 实例（内部类）读 public 字段 packageName。 */
@@ -390,7 +430,7 @@ public final class AutoGrantHook {
 
     /** 为命中规则投影预置 ContentRecordingSession（免弹窗分支创建的投影 mSession=null，VD 创建会失败）。
      *  整屏 -> createDisplaySession(0)；单应用-自定义 -> createTaskSession(目标 task)；
-     *  单应用-自身 -> 有自身 task 则录自身，无 task（悬浮窗/后台 service）回退整屏会话（悬浮窗搜题场景）。 */
+     *  单应用-自身 -> 有自身 task 则录自身（后台录冻结帧）；无 task -> 直接停投影，绝不整屏。 */
     private static void injectContentSession(Object projection, Class<?> projectionCls, Class<?> crsCls,
                                              RulesConfig.Rule rule) throws Throwable {
         if (rule.mode == RulesConfig.MODE_FULL_SCREEN) {
@@ -400,12 +440,14 @@ public final class AutoGrantHook {
         String target = RulesConfig.effectiveTargetPkg(rule);
         if (target != null && !target.isEmpty() && findTask(target, false) != null) {
             injectContentSession(projection, projectionCls, crsCls, target);
-        } else if (rule.mode == RulesConfig.MODE_SINGLE_SELF) {
-            // 自身没有可录页面任务（悬浮窗/后台）-> 整屏会话，满足悬浮窗搜题需求
-            logI("single_self no app task, fallback to display session: target=" + target);
-            injectContentSession(projection, projectionCls, crsCls, (String) null);
         } else {
-            logW("single_target no task for target=" + target);
+            // 单应用规则但任务丢失/不可解析：禁止整屏兜底，立即停掉投影
+            logW("single-app rule but no task, stop projection to avoid global: target=" + target);
+            try {
+                projection.getClass().getDeclaredMethod("stop").invoke(projection);
+            } catch (Throwable t) {
+                logW("stop projection failed: " + t);
+            }
         }
     }
 
@@ -441,7 +483,7 @@ public final class AutoGrantHook {
         sessionField.setAccessible(true);
         sessionField.set(projection, session);
         if (targetPkg != null && !targetPkg.isEmpty()) {
-            sInjectedTaskSessions.add(projection);
+            sInjectedTaskSessions.put(projection, session);
         }
 
         // 【关键】把 session 设为 waitingForConsent=true，模拟"授权页等待用户同意"状态。
@@ -572,8 +614,8 @@ public final class AutoGrantHook {
             // 单应用-自定义：要求目标可见可录，否则视为不确定回退原生授权窗
             return findTask(target, true) != null;
         }
-        // 单应用-自身：申请方必然在运行；无可录任务时由注入层回退整屏会话
-        return true;
+        // 单应用-自身：申请方必须能在任务列表中查到（即使后台不可见）；查不到任务不得整屏
+        return findTask(target, false) != null;
     }
 
     private static Object findForegroundTask(String targetPkg) {
