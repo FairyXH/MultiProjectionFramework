@@ -1,5 +1,14 @@
 # NEXT_AGENT.md — Agent 接力文档
 
+## [2026-10-25 10:36] 第二次重启验证全部通过 + 自测脚本跑通
+
+- **第二次重启（用户手动）后 LSPosed 日志确认 system scope 生效**：`(system)[com.fairyxh.multiprojection,MPFw] Loaded in process=system` → `MultiSessionHook installed (4 core hooks)` → `AutoGrantHook installed` → `[Diag] server diagnostics installed`；运行中持续见 `[Diag] event=.. handleForegroundServicesChanged`。SystemUI 侧同样确认 `[RangeChoice] RangeChoiceHook installed: ...createOptionList`。**此前 scope 错填 `android` 的问题已解决（`scope.list` 用 `system`）。**
+- **固定整屏单应用解锁核心验证通过**：自测 `fixed_choice` 场景在 Hook 激活后 `optionSelectable=true`（此前基线 enabled=false），选择“单个应用”后仍 `capture_pass`（请求方视角整屏请求成功、取到 420/420 非黑样本、callbackStop=true）。
+- **自测脚本修复并跑通**：`scripts/run-device-self-test.ps1` 原在 Windows PowerShell 5.1 下因 UTF-8 无 BOM 解析失败；改用 pwsh 7 后 adb 输出仍乱码。已修复：脚本头部加 `$OutputEncoding/[Console]::OutputEncoding = UTF8`，用 `pwsh -NoProfile -File scripts/run-device-self-test.ps1` 运行成功。
+- **四场景结果**：`full`（首跑偶发 timeout，手动重跑 capture_pass，VD=5）、`choice` single=capture_pass、`fixed_choice` single=capture_pass、`full` cancel=cancelled。报告在 `/sdcard/Android/data/com.fairyxh.multiprojection/files/projection-self-test.json`，本地副本 `artifacts/device-tests/`（self-test-*.json + device-report-*.json，artifacts/ 已 gitignore）。
+- **full 首跑 timeout 疑点**：首个 case 的 am start 出现 `Activity not started, intent has been delivered to currently running top-most instance`，且 logcat 无 CaptureService 启动痕迹；手动重跑正常。疑似 force-stop 后旧实例/启动时序，未深究；脚本可加 per-case retry 或启动前多等一拍。
+- **仍未完成**：两客户端并行不互踢及停止隔离（用 `--el holdMs` 保持第一路录制时开第二路）；真实画面范围/不可检测性证据（`scopeVerified=false` 仍成立）；更多异常/取消/重复授权/轮换自动化场景；整理正式测试报告。
+
 ## [2026-10-25 10:28] 立即接力：额度低，用户要求先写接力
 
 - 用户要求：检测器必须在模块 App `com.fairyxh.multiprojection` 内，同包兼具普通第三方 MediaProjection 客户端与 LSPosed 模块；逐 App 自由选择全屏/单应用，独立且互不顶掉，固定整屏请求允许选单应用而请求方仍认为整屏；自测覆盖常见场景并生成报告。此目标**尚未全部验证/达成**，不得宣称完成。
