@@ -1,6 +1,7 @@
 package com.fairyxh.multiprojection.ui;
 
 import android.content.Context;
+import android.app.AlertDialog;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.util.TypedValue;
@@ -36,6 +37,26 @@ public final class iOSStyle {
         g.setColor(CARD);
         g.setCornerRadius(dp(c, cornerDp));
         return g;
+    }
+
+    public static GradientDrawable inputBg(Context c) {
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(BG);
+        bg.setCornerRadius(dp(c, 10));
+        return bg;
+    }
+
+    public static void showDialog(AlertDialog dialog) {
+        dialog.show();
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setBackgroundDrawable(cardBg(dialog.getContext(), 18));
+            dialog.getWindow().setLayout((int) (dialog.getContext().getResources()
+                    .getDisplayMetrics().widthPixels * 0.9f), ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+        if (dialog.getButton(AlertDialog.BUTTON_POSITIVE) != null)
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(ACCENT);
+        if (dialog.getButton(AlertDialog.BUTTON_NEGATIVE) != null)
+            dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setTextColor(ACCENT);
     }
 
     /** 分组标题（iOS Section header，大写灰色加粗）。 */
