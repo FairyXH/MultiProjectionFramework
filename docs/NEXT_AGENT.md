@@ -1,5 +1,11 @@
 # NEXT_AGENT.md — Agent 接力文档
 
+## [2026-10-25] 后台置前需等待任务可见，第三次/隔一段时间仍失败
+
+- 用户确认新版从桌面连续两次截图正确，之后再次触发夸克 Toast 失败并被系统结束；用户怀疑按时间而非次数。日志显示 22:33:20 首次投影时 task 1362 `visible=true`，22:33:33 投影停止；22:33:34 新投影时 task 已 `visible=false`。模块在 34.917 发起置前，但 34.938 会话建到 WMS 时仍 `visible=false`，35.014 系统 force-stop 夸克。
+- 提交 `3951554` 在置前后等待目标 TaskInfo 报告可见，另留 80ms 绘制缓冲，然后才允许客户端创建 VD/WMS 录制；等待上限 1200ms，超时停止本次投影。修正 task 可见性读取顺序，避免每次先触发无效的 WMS 反射类加载。
+- 已构建，**仍需安装重启后真机复测**。核对长时间留在桌面后首次截图、连续多次、微信小窗覆盖时，以及 `prepare capture task` / `raised task before recording session` / `Force stopping` 时间线。
+
 ## [2026-10-25] 重启后第二次夸克截图触发进程被系统强制结束
 
 - 22:01:09 首次投影 task 1361 可见，VD 3 正常创建；22:01:20 第二次投影同一 task 不可见，VD 4 创建时系统日志先报 `Force stopping com.quark.browser ... from pid 5051 (system)`（20.221），旧策略直到 `notifyVirtualDisplayCreated`（20.232）才置前，已迟。事件日志确认 Quark 主进程及子进程均被系统 kill；没有 Quark Java FATAL 栈。
