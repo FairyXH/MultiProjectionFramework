@@ -269,19 +269,23 @@ public final class AutoGrantHook {
                     .intercept(chain -> {
                         try {
                             Object thiz = chain.getThisObject();
-                            String pkg = pkgOfProjection(thiz);
-                            if (fieldFromChain(thiz, "mSession") == null && !projectionHasTaskSelection(thiz)) {
-                                String targetPkg = sRecentSingleTarget.get(pkg);
-                                if (targetPkg != null && findForegroundTask(targetPkg) != null) {
-                                    injectContentSession(thiz, projection, crs, targetPkg);
-                                    logI("injected remembered single-app target: pkg=" + pkg
-                                            + " target=" + targetPkg);
-                                } else if (targetPkg != null) {
-                                    sRecentSingleTarget.remove(pkg);
-                                    logW("remembered target unavailable, cleared: pkg=" + pkg
-                                            + " target=" + targetPkg);
-                                }
-                            }
+                                                        String pkg = pkgOfProjection(thiz);
+                                                        if (fieldFromChain(thiz, "mSession") == null && !projectionHasTaskSelection(thiz)) {
+                                                            String targetPkg = sRecentSingleTarget.get(pkg);
+                                                            if (targetPkg == null || findForegroundTask(targetPkg) == null) {
+                                                                // 无记忆或目标已不可用：自动采用当前前台应用，
+                                                                // 避免免弹窗投影默认退化成全局（整屏）。
+                                                                targetPkg = findTopForegroundApp();
+                                                                if (targetPkg == null) {
+                                                                    logW("no remembered target and no foreground app, keep native");
+                                                                    return chain.proceed();
+                                                                }
+                                                            }
+                                                            injectContentSession(thiz, projection, crs, targetPkg);
+                                                            logI("injected single-app target: pkg=" + pkg
+                                                                    + " target=" + targetPkg + " (source="
+                                                                    + (sRecentSingleTarget.containsKey(pkg) ? "memory" : "foreground") + ")");
+                                                        }
                         } catch (Throwable t) {
                             logW("notifyVirtualDisplayCreated inject failed: " + t);
                         }
@@ -573,6 +577,52 @@ public final class AutoGrantHook {
         } catch (Throwable t) {
             return null;
         }
+    }
+
+    /** 取当前前台可录制应用包名（免弹窗无记忆目标时的自动回填来源）。
+     *  按 getTasks 顺序取第一个非系统/非桌面/非本模块的 topActivity。 */
+    private static String findTopForegroundApp() {
+        try {
+            Method getService = android.app.ActivityManager.class.getMethod("getService");
+            Object atms = getService.invoke(null);
+            Method getTasks = null;
+            for (Method m : atms.getClass().getMethods()) {
+                if ("getTasks".equals(m.getName()) && m.getParameterCount() == 4
+                        && int.class == m.getParameterTypes()[0]
+                        && boolean.class == m.getParameterTypes()[1]
+                        && boolean.class == m.getParameterTypes()[2]
+                        && int.class == m.getParameterTypes()[3]) {
+                    getTasks = m;
+                    break;
+                }
+            }
+            if (getTasks == null) return null;
+            List<?> tasks = (List<?>) getTasks.invoke(atms, 100, true, false, -1);
+            if (tasks == null) return null;
+            for (Object t : tasks) {
+                Object top = topActivity(t);
+                String pkg = topActivityPackage(top);
+                if (pkg == null || isSystemLikePackage(pkg)) continue;
+                return pkg;
+            }
+            return null;
+        } catch (Throwable t) {
+            logW("findTopForegroundApp failed: " + t);
+            return null;
+        }
+    }
+
+    /** 桌面/系统 UI/模块自身等不应作为自动单应用目标的包名。 */
+    private static boolean isSystemLikePackage(String pkg) {
+        if (pkg == null) return true;
+        if (pkg.startsWith("com.android.")) return true;
+        if (pkg.startsWith("com.oplus.")) return true;
+        if (pkg.startsWith("com.coloros.")) return true;
+        if (pkg.startsWith("com.oneplus.")) return true;
+        if (pkg.startsWith("com.fairyxh.")) return true;
+        if (pkg.startsWith("io.github.fairyxh.")) return true;
+        if (pkg.contains("launcher")) return true;
+        return false;
     }
 
     private static Object findForegroundTask(String targetPkg) {
