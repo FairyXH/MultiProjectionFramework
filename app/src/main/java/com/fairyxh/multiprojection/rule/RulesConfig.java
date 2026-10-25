@@ -1,5 +1,6 @@
 package com.fairyxh.multiprojection.rule;
 
+import android.content.Context;
 import android.util.Log;
 
 import org.json.JSONArray;
@@ -21,8 +22,9 @@ import java.util.List;
  * <p>模式：{@link #MODE_FULL_SCREEN} 整屏 / {@link #MODE_SINGLE_SELF} 单应用-自身 /
  * {@link #MODE_SINGLE_TARGET} 单应用-自定义目标包名。</p>
  *
- * <p>文件存放在模块 App 的 files 目录（system_server 有 root 权限可读），文件名为
- * {@code rules.json}。读写全部使用 UTF-8；解析失败时返回空列表（不影响系统功能）。</p>
+ * <p>文件存放在模块 App 的 files 目录（文件名为 {@code rules.json}）；保存时同时写入
+ * App external files 副本（system_server uid=1000 可直读）与 /data/misc/mpfw（su best-effort），
+ * 保证 system_server 侧规则实时生效。读写全部使用 UTF-8；解析失败时返回空列表。</p>
  */
 public final class RulesConfig {
     /** 整屏录制。 */
@@ -159,7 +161,8 @@ public final class RulesConfig {
         }
         return arr.toString();
     }
-/** 查找申请方对应的规则；无则返回 null。 */
+
+    /** 查找申请方对应的规则；无则返回 null。 */
     public static Rule findFor(List<Rule> rules, String appPkg) {
         if (rules == null || appPkg == null) return null;
         for (Rule r : rules) {
@@ -172,8 +175,8 @@ public final class RulesConfig {
      * 将规则 JSON 同步到 system_server 可读的全局路径（root 写入）。
      *
      * <p>模块 App 自身无权限写 /data/misc/mpfw/，必须经 su(root) 执行。
-     * 若设备未授权 App 的 su 调用，此同步静默失败（规则仍保存在 App 私有目录，
-     * 经 ContentProvider 兜底，但需要 App 进程存活）。</p>
+     * 若设备未授权 App 的 su 调用，此同步静默失败（规则仍保存在 App 私有目录与
+     * external files 副本，system_server 可直读 external files，实时生效）。</p>
      */
     public static void syncToSystemPath(String rulesJson) {
         try {
@@ -190,6 +193,16 @@ public final class RulesConfig {
             }
         } catch (Throwable t) {
             Log.w(TAG, "syncToSystemPath failed: " + t);
+        }
+    }
+
+    /** 写 App external files 副本（无需特权，system_server uid=1000 可直读，保证配置实时生效）。 */
+    public static void saveExternal(Context ctx, List<Rule> rules) {
+        try {
+            File dir = ctx == null ? null : ctx.getExternalFilesDir(null);
+            if (dir != null) save(dir, rules);
+        } catch (Throwable t) {
+            Log.w(TAG, "saveExternal failed: " + t);
         }
     }
 

@@ -205,10 +205,11 @@ public final class RulesTab {
     }
 
     private void persistRules(List<RulesConfig.Rule> rules) {
-        if (RulesConfig.save(ctx.getFilesDir(), rules)) {
-            RulesConfig.syncToSystemPath(RulesConfig.toJson(rules));
+            if (RulesConfig.save(ctx.getFilesDir(), rules)) {
+                RulesConfig.saveExternal(ctx, rules);
+                RulesConfig.syncToSystemPath(RulesConfig.toJson(rules));
+            }
         }
-    }
 
     /** iOS 风格蓝色大按钮（圆角 12dp 实心）。 */
     private static TextView bigBlueButton(Context c, String text) {

@@ -27,19 +27,12 @@ import io.github.libxposed.api.XposedInterface;
  * taskId)} 反射写入 projection 的 mSession 字段；App 建 VirtualDisplay 后系统自动
  * {@code notifyVirtualDisplayCreated} → 自动把该 session 推给 WMS → 只录制目标 task。</p>
  *
- * <p>额外修复（ColorOS 15 实测）：
- * <ol>
- *   <li>createProjectionInternal 仅 isPermanentGrant=true（整屏弹窗）会持久化
- *       PROJECT_MEDIA AppOps；单应用授权不持久化 → 每次请求重新弹窗（用户感知“掉授权”）。
- *       本 Hook 对每个成功创建的投影无条件补 grant（createProjectionInternal 只由系统授权流程
- *       调用，等效整屏授权语义，安全）。</li>
- *   <li>授权持久化后免弹窗路径创建的是整屏投影（无目标选择）。本 Hook 记忆最近一次单应用目标
- *       （投影 stop 时从 session.targetUid 记录），在免弹窗投影创建 VD 前自动回填上次的
- *       task session，避免“免弹窗后变成全局”。</li>
- * </ol></p>
+ * <p><b>行为边界</b>：本 Hook 只对“规则内 App”生效——规则命中才返回 true（免弹窗）、才补
+ * AppOps 授权、才注入录制会话；规则外 App 完全走原生弹窗流程，不做任何自动授权/注入。
+ * 规则由模块 App 配置页写入（App 私有 + external files + /data/misc/mpfw 三处），
+ * RuleStore 每次实时读取，配置变更无需重启即生效。</p>
  *
- * <p>安全设计：规则注入仅当规则命中（包名精确匹配）且目标 task 存在时才生效；记忆回填仅当
- * 投影无任务选择且目标 task 存在时才注入，任何异常都 PROTECTIVE 放行原逻辑。</p>
+ * <p>安全设计：任何异常都 PROTECTIVE 放行原逻辑（返回原始结果 → 走正常弹窗/原生路径）。</p>
  */
 public final class AutoGrantHook {
     private static final String TAG = "MPFw-AutoGrant";
@@ -54,10 +47,6 @@ public final class AutoGrantHook {
     private static volatile android.content.Context sContext;
     /** 已确认可用的 Context（首次成功解析后缓存，避免反复反射）。 */
     private static volatile android.content.Context sResolvedContext;
-    /** 最近单应用目标记忆：请求方包名 -> 目标包名（投影 stop 时从 session.targetUid 记录）。
-     *  免弹窗路径创建的投影无 task 选择（整屏），用该记忆自动回填上次的单应用目标。 */
-    private static final java.util.concurrent.ConcurrentHashMap<String, String> sRecentSingleTarget =
-            new java.util.concurrent.ConcurrentHashMap<>();
 
     private AutoGrantHook() {}
 
@@ -145,7 +134,7 @@ public final class AutoGrantHook {
                     }
                 });
 
-        // 2. createProjectionInternal 返回后：无条件持久化授权；命中规则则预置 ContentRecordingSession
+        // 2. createProjectionInternal 返回后：规则命中则持久化授权 + 预置 ContentRecordingSession
         //    （整屏 createDisplaySession / 单应用 createTaskSession）
         final Method create = serverCls.getDeclaredMethod("createProjectionInternal",
                 int.class, String.class, int.class, boolean.class, UserHandle.class);
@@ -160,15 +149,14 @@ public final class AutoGrantHook {
                                 ? (Integer) args[0] : -1;
                         String pkg = args != null && args.length > 1 ? String.valueOf(args[1]) : null;
                         android.content.Context ctx = resolveContext(chain);
-                        RulesConfig.Rule rule = RuleStore.findRule(ctx, pkg);
+                        RulesConfig.Rule rule = ctx == null ? null : RuleStore.findRule(ctx, pkg);
                         if (result != null && rule != null) {
-                            // 仅规则内 App 自动授权并持久化 PROJECT_MEDIA AppOps；
-                            // 规则外 App 保持原生弹窗（用户可在弹窗中选择整屏/单个应用），
-                            // 避免免弹窗整屏影响 pureshot 等依赖单应用录制的场景。
+                            // 规则内 App 才补 AppOps 持久化（等效整屏弹窗授权语义），
+                            // 保证 hasProjectionPermission 后续免弹窗直达。
                             grantProjectMediaAppOp(chain, ctx, uid, pkg);
                             // 为命中规则投影预置 ContentRecordingSession：
                             // 整屏 -> createDisplaySession(0)；单应用 -> createTaskSession(targetPkg)
-                            // 免弹窗分支创建的投影 mSession 为 null，VD 创建会失败 -> 搜题酱重试
+                            // 免弹窗分支创建的投影 mSession 为 null，VD 创建会失败 -> 规则内 App 重试
                             injectContentSession(result, projection, crs, rule);
                         }
                         return result;
@@ -181,11 +169,11 @@ public final class AutoGrantHook {
         // 3. getProjectionInternal：不再 hook、不再缓存兜底。
         //    【重要】此前诊断版加了"缓存兜底"，导致 SystemUI createOrReuseProjection
         //    在 consent_required=true 时 getProjection 复用到旧投影（已 start / 已建 VD），
-        //    isValid() 失败 -> SecurityException -> 搜题酱反复重试 -> 状态栏闪烁。
+        //    isValid() 失败 -> SecurityException -> 规则内 App 反复重试 -> 状态栏闪烁。
         //    恢复原生语义：getProjection 始终返回 null（无 waitingForConsent 投影）,
         //    每次都 createProjection 新建，等价于正常弹窗路径。
 
-        // 4. MediaProjection.start/stop 诊断 + 记录最近单应用目标
+        // 4. MediaProjection.start/stop 轻量诊断：记录规则内 App 投影生命周期
         try {
             final Method mpStart = projection.getDeclaredMethod("start", Class.forName("android.media.projection.IMediaProjectionCallback", false, cl));
             mpStart.setAccessible(true);
@@ -225,69 +213,10 @@ public final class AutoGrantHook {
                         } catch (Throwable t) {
                             logI("projection.stop: pkg=" + pkgOfProjection(thiz) + " (state read fail: " + t + ")");
                         }
-                        // 调用栈前8帧，判定 stop 来源
-                        StackTraceElement[] st = Thread.currentThread().getStackTrace();
-                        StringBuilder sb = new StringBuilder("  stop caller:");
-                        for (int i = 2; i < Math.min(st.length, 10); i++) {
-                            sb.append("\n    at ").append(st[i]);
-                        }
-                        logI(sb.toString());
-                        // 记忆最近单应用目标：stop 时 session 仍携带 targetUid（整屏为 -1，跳过）
-                        try {
-                            Object session = fieldFromChain(thiz, "mSession");
-                            if (session != null) {
-                                Object targetUid = session.getClass().getMethod("getTargetUid").invoke(session);
-                                if (targetUid instanceof Integer && ((Integer) targetUid) >= 0) {
-                                    String targetPkg = uidToPkg((Integer) targetUid);
-                                    if (targetPkg != null) {
-                                        sRecentSingleTarget.put(pkgOfProjection(thiz), targetPkg);
-                                        logI("remembered single-app target: pkg=" + pkgOfProjection(thiz)
-                                                + " target=" + targetPkg);
-                                    }
-                                }
-                            }
-                        } catch (Throwable t) {
-                            logW("remember target failed: " + t);
-                        }
                         return chain.proceed();
                     });
         } catch (Throwable t) {
             logW("hook MediaProjection.stop failed: " + t);
-        }
-        try {
-            // 免弹窗整屏回填：VD 创建前，若投影无任务选择（mTaskId=0/mLaunchCookie=null）
-            // 且有记忆的单应用目标，自动注入上次的 task session，避免“免弹窗后变成全局”。
-            final Method notifyVd = projection.getDeclaredMethod("notifyVirtualDisplayCreated", int.class);
-            notifyVd.setAccessible(true);
-            sApi.hook(notifyVd)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                    .intercept(chain -> {
-                        try {
-                            Object thiz = chain.getThisObject();
-                                                        String pkg = pkgOfProjection(thiz);
-                                                        if (fieldFromChain(thiz, "mSession") == null && !projectionHasTaskSelection(thiz)) {
-                                                            String targetPkg = sRecentSingleTarget.get(pkg);
-                                                            if (targetPkg == null || findForegroundTask(targetPkg) == null) {
-                                                                // 无记忆或目标已不可用：自动采用当前前台应用，
-                                                                // 避免免弹窗投影默认退化成全局（整屏）。
-                                                                targetPkg = findTopForegroundApp();
-                                                                if (targetPkg == null) {
-                                                                    logW("no remembered target and no foreground app, keep native");
-                                                                    return chain.proceed();
-                                                                }
-                                                            }
-                                                            injectContentSession(thiz, projection, crs, targetPkg);
-                                                            logI("injected single-app target: pkg=" + pkg
-                                                                    + " target=" + targetPkg + " (source="
-                                                                    + (sRecentSingleTarget.containsKey(pkg) ? "memory" : "foreground") + ")");
-                                                        }
-                        } catch (Throwable t) {
-                            logW("notifyVirtualDisplayCreated inject failed: " + t);
-                        }
-                        return chain.proceed();
-                    });
-        } catch (Throwable t) {
-            logW("hook notifyVirtualDisplayCreated failed: " + t);
         }
     }
 
@@ -300,32 +229,6 @@ public final class AutoGrantHook {
             return v == null ? "?" : v.toString();
         } catch (Throwable t) {
             return "?";
-        }
-    }
-
-    /** 从 BinderService 实例反射取 this$0（外层 MediaProjectionManagerService）。 */
-    private static Object outerService(Object binderService) throws Throwable {
-        for (Class<?> c = binderService.getClass(); c != null; c = c.getSuperclass()) {
-            try {
-                java.lang.reflect.Field f = c.getDeclaredField("this$0");
-                f.setAccessible(true);
-                Object svc = f.get(binderService);
-                if (svc != null) return svc;
-            } catch (NoSuchFieldException ignored) {
-            }
-        }
-        return null;
-    }
-
-    // ---- 投影缓存已移除：getProjectionInternal 不再 hook，
-    //      恢复原生语义（无 waitingForConsent 投影时返回 null -> 每次都新建）。
-
-    private static String typeName(int mode) {
-        switch (mode) {
-            case RulesConfig.MODE_FULL_SCREEN: return "full_screen";
-            case RulesConfig.MODE_SINGLE_SELF: return "single_self";
-            case RulesConfig.MODE_SINGLE_TARGET: return "single_target";
-            default: return "unknown(" + mode + ")";
         }
     }
 
@@ -429,12 +332,12 @@ public final class AutoGrantHook {
 
         // 【关键】把 session 设为 waitingForConsent=true，模拟"授权页等待用户同意"状态。
         // 免弹窗分支（hasProjectionPermission=true）SystemUI 会走 finish(1, proj) ->
-        // setUserReviewGrantedConsentResult(1) -> 405行 mSession.isWaitingForConsent()
+        // setUserReviewGrantedConsentResult(1) -> mSession.isWaitingForConsent()
         // 检查通过 -> setReviewedConsentSessionLocked(createDisplaySession(0)) ->
         // 系统完整设置 session（waitingForConsent=false + VD id + setContentRecordingSession）
-        // -> WMS 录制正常，搜题酱截图成功，不再循环。
-        // 若保持 waitingForConsent=false，405行检查失败 -> "Ignore consent result" ->
-        // session 永不设置 -> WMS 无录制会话 -> 搜题酱截图失败重试（闪烁循环）。
+        // -> WMS 录制正常。
+        // 若保持 waitingForConsent=false，检查失败 -> "Ignore consent result" ->
+        // session 永不设置 -> WMS 无录制会话 -> 规则内 App 截图失败重试（闪烁循环）。
         try {
             session.getClass().getMethod("setWaitingForConsent", boolean.class).invoke(session, true);
         } catch (Throwable t) {
@@ -445,46 +348,15 @@ public final class AutoGrantHook {
                 + " session=" + session.getClass().getSimpleName());
     }
 
-    /** 投影是否已带任务选择：弹窗单应用路径由 SystemUI 设置 mTaskId>0/launchCookie；
-         *  免弹窗整屏路径 mTaskId 保持默认 -1、launchCookie=null。 */
-        private static boolean projectionHasTaskSelection(Object projection) {
-            try {
-                Object taskId = fieldFromChain(projection, "mTaskId");
-                // 反编译确认默认值 -1（未设置），SystemUI 选择目标后设为 >0
-                if (taskId instanceof Integer && ((Integer) taskId) > 0) return true;
-            } catch (Throwable ignored) {
-            }
-            try {
-                if (fieldFromChain(projection, "mLaunchCookie") != null) return true;
-            } catch (Throwable ignored) {
-            }
-            return false;
-        }
-
-    /** uid -> 包名（用于记忆单应用目标）。 */
-    private static String uidToPkg(int uid) {
-        try {
-            android.content.Context ctx = sResolvedContext != null ? sResolvedContext
-                    : resolveContext(null);
-            if (ctx == null) return null;
-            String[] pkgs = ctx.getPackageManager().getPackagesForUid(uid);
-            return pkgs != null && pkgs.length > 0 ? pkgs[0] : null;
-        } catch (Throwable t) {
-            logW("uidToPkg failed: " + t);
-            return null;
-        }
-    }
-
     /**
      * 授予 AppOps OP_PROJECT_MEDIA(46) = MODE_ALLOWED(0)（等效正常弹窗授权的持久化）。
      *
      * <p>hasProjectionPermission 原逻辑 = checkPermission(CAPTURE_VIDEO_OUTPUT) || noteOp(46)==0。
-     * 普通 App 无 CAPTURE_VIDEO_OUTPUT，只能靠 AppOps 46 allow。正常弹窗授权会
-     * mAppOps.setMode(46, uid, pkg, 0)；我们的免弹窗分支若不授予，服务端实际权限
-     * 仍 reject -> 投影无效/反复重试。</p>
+     * 普通 App 无 CAPTURE_VIDEO_OUTPUT，只能靠 AppOps 46 allow。规则内 App 若不授予，
+     * 服务端实际权限仍 reject -> 投影无效/反复重试。</p>
      *
      * <p>优先从 createProjectionInternal 的 this 反射取 MediaProjectionManagerService.mAppOps
-     * （反编译 452 行确认字段存在且直接用 setMode），避免 Context.getSystemService 的权限边界。</p>
+     * （反编译确认字段存在且直接用 setMode），避免 Context.getSystemService 的权限边界。</p>
      */
     private static void grantProjectMediaAppOp(Object chainObj, android.content.Context ctx, int uid, String pkg) {
         if (pkg == null || uid < 0) return;
@@ -513,8 +385,6 @@ public final class AutoGrantHook {
             // 【关键】必须 clearCallingIdentity：
             // hook 回调里 Binder.getCallingUid() 泄漏为 SystemUI(如10216)，
             // setMode 内部 enforcePermission(MANAGE_APP_OPS_MODES) 会 SecurityException。
-            // 反编译 createProjectionInternal(452行) 里正常路径也是 Binder.clearCallingIdentity
-            // 包裹后才 mAppOps.setMode(46, uid, pkg, 0)。
             long identity = android.os.Binder.clearCallingIdentity();
             try {
                 // 反编译确认：createProjectionInternal 里 mAppOps.setMode(46, uid, pkg, 0)
@@ -574,52 +444,6 @@ public final class AutoGrantHook {
         } catch (Throwable t) {
             return null;
         }
-    }
-
-    /** 取当前前台可录制应用包名（免弹窗无记忆目标时的自动回填来源）。
-     *  按 getTasks 顺序取第一个非系统/非桌面/非本模块的 topActivity。 */
-    private static String findTopForegroundApp() {
-        try {
-            Method getService = android.app.ActivityManager.class.getMethod("getService");
-            Object atms = getService.invoke(null);
-            Method getTasks = null;
-            for (Method m : atms.getClass().getMethods()) {
-                if ("getTasks".equals(m.getName()) && m.getParameterCount() == 4
-                        && int.class == m.getParameterTypes()[0]
-                        && boolean.class == m.getParameterTypes()[1]
-                        && boolean.class == m.getParameterTypes()[2]
-                        && int.class == m.getParameterTypes()[3]) {
-                    getTasks = m;
-                    break;
-                }
-            }
-            if (getTasks == null) return null;
-            List<?> tasks = (List<?>) getTasks.invoke(atms, 100, true, false, -1);
-            if (tasks == null) return null;
-            for (Object t : tasks) {
-                Object top = topActivity(t);
-                String pkg = topActivityPackage(top);
-                if (pkg == null || isSystemLikePackage(pkg)) continue;
-                return pkg;
-            }
-            return null;
-        } catch (Throwable t) {
-            logW("findTopForegroundApp failed: " + t);
-            return null;
-        }
-    }
-
-    /** 桌面/系统 UI/模块自身等不应作为自动单应用目标的包名。 */
-    private static boolean isSystemLikePackage(String pkg) {
-        if (pkg == null) return true;
-        if (pkg.startsWith("com.android.")) return true;
-        if (pkg.startsWith("com.oplus.")) return true;
-        if (pkg.startsWith("com.coloros.")) return true;
-        if (pkg.startsWith("com.oneplus.")) return true;
-        if (pkg.startsWith("com.fairyxh.")) return true;
-        if (pkg.startsWith("io.github.fairyxh.")) return true;
-        if (pkg.contains("launcher")) return true;
-        return false;
     }
 
     private static Object findForegroundTask(String targetPkg) {
