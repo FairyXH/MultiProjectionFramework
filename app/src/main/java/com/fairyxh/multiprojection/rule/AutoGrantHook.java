@@ -343,8 +343,15 @@ public final class AutoGrantHook {
                     + " ours=" + (ours != null) + " incoming="
                     + describeSession(args == null || args.length == 0 ? null : args[0]));
             if (ours != null && args != null && args.length > 0 && args[0] != ours) {
+                Object incoming = args[0];
+                if (incoming != null) {
+                    int displayId = (Integer) incoming.getClass().getMethod("getVirtualDisplayId").invoke(incoming);
+                    ours.getClass().getMethod("setVirtualDisplayId", int.class).invoke(ours, displayId);
+                    ours.getClass().getMethod("setWaitingForConsent", boolean.class).invoke(ours, false);
+                }
                 args[0] = ours;
-                logI("consent intercept " + tag + ": replacing session before WMS call");
+                logI("consent intercept " + tag + ": replacing session before WMS call: "
+                        + describeSession(ours));
                 Object result = chain.proceed(args);
                 reassertTaskSession(proj, ours, tag);
                 return result;
