@@ -441,7 +441,7 @@ public final class AutoGrantHook {
             return false;
         }
         int id = taskId(task);
-        if (id < 0 || !launchTaskFromHome(ctx, pkg)) {
+        if (id < 0 || !moveTaskToFront(id)) {
             showToast(ctx, "无法切回目标应用，本次单应用截图已取消");
             return false;
         }
@@ -992,16 +992,21 @@ public final class AutoGrantHook {
         return null;
     }
 
-    private static boolean launchTaskFromHome(android.content.Context ctx, String pkg) {
+    private static boolean moveTaskToFront(int id) {
         long identity = android.os.Binder.clearCallingIdentity();
         try {
-            android.content.Intent launch = ctx.getPackageManager().getLaunchIntentForPackage(pkg);
-            if (launch == null) return false;
-            launch.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
-            ctx.startActivity(launch);
-            return true;
+            Object atms = getActivityTaskService();
+            if (atms == null) return false;
+            for (Method method : atms.getClass().getMethods()) {
+                if ("moveTaskToFront".equals(method.getName())
+                        && method.getParameterCount() == 5) {
+                    method.invoke(atms, null, "android", id, 0, null);
+                    return true;
+                }
+            }
+            logW("moveTaskToFront(5) unavailable");
         } catch (Throwable t) {
-            logW("launcher return failed: pkg=" + pkg + " #" + t);
+            logW("moveTaskToFront failed: taskId=" + id + " #" + t);
         } finally {
             android.os.Binder.restoreCallingIdentity(identity);
         }
