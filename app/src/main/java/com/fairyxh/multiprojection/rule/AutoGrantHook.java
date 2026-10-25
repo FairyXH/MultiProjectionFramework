@@ -356,11 +356,17 @@ public final class AutoGrantHook {
         }
     }
 
-    /** system_server 上下文弹 Toast（竞态降级时给用户明确提示）。 */
+    /** system_server 上下文弹 Toast（回调可能运行在无 Looper 的 Binder 线程）。 */
     private static void showToast(android.content.Context ctx, String msg) {
         try {
             if (ctx != null) {
-                android.widget.Toast.makeText(ctx, msg, android.widget.Toast.LENGTH_LONG).show();
+                new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
+                    try {
+                        android.widget.Toast.makeText(ctx, msg, android.widget.Toast.LENGTH_LONG).show();
+                    } catch (Throwable t) {
+                        logW("showToast failed: " + t);
+                    }
+                });
             }
         } catch (Throwable t) {
             logW("showToast failed: " + t);
