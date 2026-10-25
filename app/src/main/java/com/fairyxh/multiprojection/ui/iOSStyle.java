@@ -82,6 +82,22 @@ public final class iOSStyle {
         return t;
     }
 
+    public static TextView note(Context c, String text) {
+        TextView note = cellDetail(c, text);
+        note.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        note.setLineSpacing(dp(c, 2), 1f);
+        note.setPadding(dp(c, 20), 0, dp(c, 20), dp(c, 14));
+        return note;
+    }
+
+    public static TextView actionRow(Context c, String title, String value) {
+        TextView row = cellTitle(c, title + "    " + value + "  ›");
+        row.setPadding(0, dp(c, 14), 0, dp(c, 14));
+        row.setClickable(true);
+        row.setFocusable(true);
+        return row;
+    }
+
     /** 在 card 中追加一行 cell，带分隔线（最后一个不加）。 */
     public static void addCell(LinearLayout card, View cellView, boolean last) {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(

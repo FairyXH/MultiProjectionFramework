@@ -15,12 +15,12 @@ import android.widget.TextView;
 
 /**
  * 模块主界面：iOS 风格（浅灰背景 + 白色分组卡片 + 大标题 + 底部 Tab 栏）。
- * 四个 Tab：首页 / 规则 / 原理 / 关于。
+ * 五个 Tab：首页 / 规则 / 设置 / 原理 / 关于。
  */
 public final class LauncherActivity extends Activity {
 
-    private static final String[] TAB_TITLES = {"首页", "规则", "原理", "关于"};
-    private static final String[] TAB_ICONS = {"⌂", "⚙", "ℹ", "●"};
+    private static final String[] TAB_TITLES = {"首页", "规则", "设置", "原理", "关于"};
+    private static final String[] TAB_ICONS = {"⌂", "▤", "⚙", "ℹ", "●"};
 
     private LinearLayout contentHost;
     private TextView[] tabLabels;
@@ -182,8 +182,10 @@ public final class LauncherActivity extends Activity {
             case 1:
                 return new RulesTab(this).build();
             case 2:
-                return PrinciplesTab.build(this);
+                return new SettingsTab(this).build();
             case 3:
+                return PrinciplesTab.build(this);
+            case 4:
                 return AboutTab.build(this);
             case 0:
             default:
