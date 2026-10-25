@@ -8,7 +8,7 @@ import android.util.Log;
 /**
  * ContentProvider 读取辅助（RuleStore 的兜底路径）。
  *
- * <p>当 /data/misc/mpfw/rules.json 副本缺失时，经
+ * <p>当 /data/system/mpfw/rules.json 副本缺失时，经
  * content://com.fairyxh.multiprojection.rule/rules 读取（需模块 App 进程存活）。</p>
  */
 public final class RuleProviderHelper {
