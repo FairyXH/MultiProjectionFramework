@@ -11,6 +11,7 @@
 - **真机 10:20 基线**：`PROJECT_MEDIA` app-op 原为 allow，导致授权对话框瞬时返回；用 `adb shell appops set com.fairyxh.multiprojection PROJECT_MEDIA default` 重置后，普通 `choice` 显示单应用并进入 Task Picker，选 `MPFw Probe a` 后捕获 1 帧；`fixed_choice` 的下拉列表显示“单个应用 enabled=false”，点击取消后报告记录 `consent_cancelled`。这是未激活 Hook 的基线，不能据此宣称固定整屏已解锁。`scripts/build-manual-apk.ps1` 使用 SDK 37.1/JDK17/libxposed API102 产生同包 APK，签名读取用户提供的 keystore 配置；Gradle 仍受 loopback 错误阻断。
 - LSPosed Manager 实际 UI 显示模块开关蓝色启用，`com.android.systemui` 和 `android` 作用域均勾选；先前数据库读数可能是旧快照。已请用户手动重启，使系统进程加载当前 Hook。重启期间 ADB 暂时无设备。
 - 报告新增 `projection-self-test-summary.json`：汇总 total/capturePass/captureFail/blocked/cancelled/scopeVerified 和各 case 最后一条记录；明细与汇总采用 `AtomicFile` 写入。手工编译通过，待设备重连部署与验证。
+- **重启后根因**：LSPosed 新日志只见 `com.android.systemui` 加载本模块及 `RangeChoiceHook installed`，没有本模块 `(system)`/`MultiSessionHook`。当前 LSPosed DB scope 是 `android` + `com.android.systemui`；对照同机实际已加载到 system_server 的模块，其 scope 键为 `system`。已把模块 `META-INF/xposed/scope.list` 从 `android` 改为 `system`，需在 Manager 中把本模块作用域补选 `system` 并重启验证。旧文档中把 `android` 等同 system_server 的说法不适用于这台设备的 LSPosed。
 
 - 当前工作区：Windows `D:\Files\Develop\Android\MultiProjectionFramework`，ADB 设备 `3B6F6JE910B4WVXT`（PKG110 / Android 15），已安装模块 v1.6.0；开始时 Git 工作区干净。
 - 发现 v1.6.0 `MultiSessionHook.onStartProjectionLocked` 在平移旧投影时写 `old.mToken=null`，但 `isActiveInTable` 以 `mToken!=null` 判断活跃。此处与“旧投影继续可用”目标冲突，待修复并真机复测。
