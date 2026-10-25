@@ -590,3 +590,28 @@ export GRADLE_USER_HOME=/opt/gradle-home
 2. 重启后读 `provider fallback failed` 异常，决定是否修复 system_server 内 Provider 查询。
 3. 若要让“改规则→自动同步”免维护：给 com.fairyxh.multiprojection 授 KernelSU root
    （或修好 Provider），否则每次改规则后需 root 手动重种 /data/misc。
+
+## [2026-10-25] 架构调整：Hook 后端 /data/system + App 仅前端同步 + Root 检测弹窗
+
+### 用户决定
+规则权威数据放 /data/system（Hook 层即后端，system_server 拥有）；App 页面只是前端，
+只做数据同步；App 不允许后台常驻，Hook 不得依赖 App 进程存活。
+
+### 新存储
+- 权威文件：`/data/system/mpfw/rules.json`（root 写 dir755+file644，system_server uid1000 可读）。
+- App 前端：规则页显示/增删直接经 su 读写该文件（loadForApp / syncToSystemPath /
+  readSystemRulesViaSu）；私有目录仅作读兜底，不再是权威。
+- LauncherActivity 启动时 RootCheck（`su -c id`，5s 超时）→ root 不可用时弹窗引导
+  KernelSU 授权，含“重新检测”按钮。
+
+### 新发现（解释此前所有“App 读私有规则为 0”的怪象）
+- 本机 App 私有文件读取被虚拟化（io.github.fairyxh.VirtualEnv 在 KernelSU allowlist 内）：
+  App 视角 rules.json `fileExists=true len=0`，root 视角 129B。→ 前端不再依赖私有目录，
+  RuleProvider.query 也改为经 su 返回 /data/system 内容。
+
+### 真机验证（PKG110，MPFw 已授 KernelSU root）
+- 规则页经 su 显示 3 条（com.chaoxing.mobile / com.quark.browser / com.zmzx.college.search）。
+- UI 删除一条后 `/data/system/mpfw/rules.json` 实时同步为 2 条；已恢复原始 3 条。
+- 启动 RootCheck 通过（root 已授）→ 无弹窗。
+- ⏳ 重启后 Hook（RuleStore）才读 /data/system（当前 system_server 仍跑旧构建读 /data/misc；
+  已双写 /data/misc 过渡）。

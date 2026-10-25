@@ -10,15 +10,15 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 自动授权规则读取（system_server 侧使用）。
+ * 自动授权规则读取（system_server 侧使用，Hook 层即后端）。
  *
- * <p><b>主路径（推荐）</b>：直读 {@code /data/misc/mpfw/rules.json}。
- * 该文件由模块 App 保存时经 su(root) 同步写入（目录 755 + 文件 644），
- * system_server（uid=1000）已验证可读（SELinux 上下文 system_data_file）。此路径
- * <b>不依赖模块 App 进程存活</b>，重启后立即可用。</p>
+ * <p><b>主路径</b>：直读 {@code /data/system/mpfw/rules.json}。
+ * /data/system 由 system_server（uid=1000）拥有，system 可读可写；
+ * 规则由模块 App（前端）在用户编辑后经 su(root) 同步写入，Hook 每次实时读取，
+ * <b>不依赖 App 进程存活</b>（App 不允许后台常驻）。</p>
  *
  * <p><b>兜底路径</b>：ContentProvider（content://com.fairyxh.multiprojection.rule/rules），
- * 仅当 /data/misc 副本缺失时使用；查询会拉起模块 App 进程。</p>
+ * 仅当 /data/system 副本缺失时使用；查询会拉起模块 App 进程。</p>
  *
  * <p><b>不要用 external files 路径</b>（/sdcard/Android/data/.../files/rules.json）：
  * Android 11+ FUSE 限制非属主 UID 访问 Android/data 子树，实测 uid=1000(system) 读取
@@ -26,7 +26,7 @@ import java.util.List;
  */
 public final class RuleStore {
     /** system_server 可读的全局规则文件（root 写入，system 读取）。 */
-    public static final String SYSTEM_RULES_PATH = "/data/misc/mpfw/rules.json";
+    public static final String SYSTEM_RULES_PATH = "/data/system/mpfw/rules.json";
     private static final String TAG = "MPFw-Rules";
     /** 成功来源只记一次，避免每次 hasProjectionPermission 刷日志。 */
     private static volatile boolean sLoadedLogged;
@@ -87,7 +87,7 @@ public final class RuleStore {
         }
     }
 
-    /** 兼容旧调用：直读 /data/misc/mpfw/rules.json。 */
+    /** 兼容旧调用：直读 /data/system/mpfw/rules.json。 */
     public static String readSystemRulesFile() {
         return readRulesFile(SYSTEM_RULES_PATH);
     }

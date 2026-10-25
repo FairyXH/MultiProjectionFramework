@@ -56,10 +56,48 @@ public final class LauncherActivity extends Activity {
         setContentView(root);
         selectTab(0);
 
-        // 后台自愈同步：把旧版本/上次 su 失败未同步的规则补写到 /data/misc/mpfw
-        // （ensureSynced 内部先比对内容，无差异时零开销）。
-        new Thread(() -> com.fairyxh.multiprojection.rule.RulesConfig.ensureSynced(this),
-                "MPFw-RuleSync").start();
+        // 后台：root 可用性检测，不可用则弹窗引导到 KernelSU 授权。
+        new Thread(() -> {
+            if (!com.fairyxh.multiprojection.RootCheck.isRootAvailable()) {
+                runOnUiThread(this::showRootPrompt);
+            }
+        }, "MPFw-RootCheck").start();
+    }
+
+    /** 未检测到 root 时提示用户到 KernelSU 授权。 */
+    private void showRootPrompt() {
+        try {
+            new android.app.AlertDialog.Builder(this)
+                    .setTitle("需要 Root 权限")
+                    .setMessage("已配置自动授权规则，但未检测到 Root 权限。\n\n"
+                            + "请在 KernelSU 管理器中：\n"
+                            + "1. 进入「超级用户」\n"
+                            + "2. 找到 MultiProjection\n"
+                            + "3. 打开允许开关\n\n"
+                            + "授权后保存规则会自动同步到系统路径，无需重启设备。")
+                    .setPositiveButton("重新检测", (d, w) -> recheckRoot())
+                    .setNegativeButton("知道了", null)
+                    .show();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** 用户点“重新检测”后再次验证 root，成功时提示可正常同步规则。 */
+    private void recheckRoot() {
+        new Thread(() -> {
+            final boolean ok = com.fairyxh.multiprojection.RootCheck.isRootAvailable();
+            runOnUiThread(() -> {
+                if (ok) {
+                    new android.app.AlertDialog.Builder(this)
+                            .setTitle("Root 已生效")
+                            .setMessage("授权成功，规则已自动同步。")
+                            .setPositiveButton("好的", null)
+                            .show();
+                } else {
+                    showRootPrompt();
+                }
+            });
+        }, "MPFw-RootRecheck").start();
     }
 
     private void applyIosChrome() {

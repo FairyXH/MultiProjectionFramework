@@ -23,7 +23,7 @@ import java.util.List;
  * {@link #MODE_SINGLE_TARGET} 单应用-自定义目标包名。</p>
  *
  * <p>文件存放在模块 App 的 files 目录（文件名为 {@code rules.json}）；保存时同步写入
- * /data/misc/mpfw（su best-effort），system_server 直读该副本实时生效；副本缺失时经
+ * /data/system/mpfw（su best-effort），system_server 直读该副本实时生效；副本缺失时经
  * ContentProvider 兜底。读写全部使用 UTF-8；解析失败时返回空列表。</p>
  */
 public final class RulesConfig {
@@ -174,7 +174,7 @@ public final class RulesConfig {
     /**
      * 将规则 JSON 同步到 system_server 可读的全局路径（root 写入）。
      *
-     * <p>模块 App 自身无权限写 /data/misc/mpfw/，必须经 su(root) 执行。
+     * <p>模块 App 自身无权限写 /data/system/mpfw/，必须经 su(root) 执行。
      * 若设备未授权 App 的 su 调用，此同步静默失败（规则仍保存在 App 私有目录，
      * 经 ContentProvider 兜底读取，查询会拉起 App 进程）。</p>
      */
@@ -183,9 +183,9 @@ public final class RulesConfig {
             if (rulesJson == null) return;
             Process p = Runtime.getRuntime().exec(new String[]{
                     "su", "-c",
-                    "mkdir -p /data/misc/mpfw && chmod 755 /data/misc/mpfw && "
-                            + "echo '" + rulesJson.replace("'", "'\\''") + "' > /data/misc/mpfw/rules.json && "
-                            + "chmod 644 /data/misc/mpfw/rules.json"
+                    "mkdir -p /data/system/mpfw && chmod 755 /data/system/mpfw && "
+                            + "echo '" + rulesJson.replace("'", "'\\''") + "' > /data/system/mpfw/rules.json && "
+                            + "chmod 644 /data/system/mpfw/rules.json"
             });
             int code = p.waitFor();
             if (code != 0) {
@@ -197,25 +197,46 @@ public final class RulesConfig {
     }
 
     /**
-     * 自愈同步：把 App 私有目录的规则补写到 /data/misc/mpfw（su best-effort）。
-     *
-     * <p>规则若在旧版本（未做 system 同步）时保存，或上次 su 同步失败，副本会缺失；
-     * App 启动 / Provider 被查询时调用本方法，仅当 /data/misc 副本缺失或内容不一致时
-     * 才执行同步，保证 system_server 直读路径尽量可用。必须在后台线程调用。</p>
+     * App 前端读取规则：优先读本地私有缓存；不可读/为空时经 su 读后端权威文件
+     * /data/system/mpfw/rules.json（Hook 后端存储，App 进程无权限直读 system_data_file，
+     * 必须经 su）。前端只做同步，后端文件是唯一权威数据。
      */
-    public static void ensureSynced(Context ctx) {
+    public static List<Rule> loadForApp(Context ctx) {
+        List<Rule> rules = ctx == null ? null : load(ctx.getFilesDir());
+        if (rules != null && !rules.isEmpty()) return rules;
+        String json = readSystemRulesViaSu();
+        if (json == null || json.isEmpty() || "null".equals(json)) {
+            return new ArrayList<>(0);
+        }
+        return parse(json);
+    }
+
+    /** 经 su(root) 读取 /data/system/mpfw/rules.json；失败返回 null。 */
+    public static String readSystemRulesViaSu() {
+        Process p = null;
         try {
-            if (ctx == null) return;
-            List<Rule> rules = load(ctx.getFilesDir());
-            if (rules.isEmpty()) return;
-            String json = toJson(rules);
-            String existing = RuleStore.readRulesFile(RuleStore.SYSTEM_RULES_PATH);
-            if (json.equals(existing)) return;
-            syncToSystemPath(json);
-            Log.i(TAG, "ensureSynced: pushed " + rules.size() + " rules to "
-                    + RuleStore.SYSTEM_RULES_PATH);
+            p = Runtime.getRuntime().exec(new String[]{"su", "-c", "cat " + RuleStore.SYSTEM_RULES_PATH});
+            if (!p.waitFor(5, java.util.concurrent.TimeUnit.SECONDS)) {
+                p.destroy();
+                return null;
+            }
+            if (p.exitValue() != 0) return null;
+            StringBuilder sb = new StringBuilder();
+            try (java.io.BufferedReader r = new java.io.BufferedReader(
+                    new java.io.InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = r.readLine()) != null) {
+                    sb.append(line);
+                }
+            }
+            return sb.length() == 0 ? null : sb.toString();
         } catch (Throwable t) {
-            Log.w(TAG, "ensureSynced failed: " + t);
+            Log.w(TAG, "readSystemRulesViaSu failed: " + t);
+            return null;
+        } finally {
+            if (p != null) {
+                try { p.destroy(); } catch (Throwable ignored) { }
+            }
         }
     }
 

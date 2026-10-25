@@ -32,13 +32,6 @@ public final class RuleProvider extends ContentProvider {
 
     @Override
     public boolean onCreate() {
-        // 被 system_server 查询时顺带自愈同步（后台线程），保证 /data/misc 直读路径可用
-        final Context ctx = getContext();
-        if (ctx != null) {
-            Thread t = new Thread(() -> RulesConfig.ensureSynced(ctx), "MPFw-RuleSync");
-            t.setDaemon(true);
-            t.start();
-        }
         return true;
     }
 
@@ -46,17 +39,21 @@ public final class RuleProvider extends ContentProvider {
     public Cursor query(Uri uri, String[] projection, String selection, String[] selectionArgs,
                         String sortOrder) {
         try {
-            File f = new File(getContext().getFilesDir(), "rules.json");
-            if (!f.exists()) return new MatrixCursor(new String[]{"json"});
-            byte[] bytes;
-            try (FileInputStream in = new FileInputStream(f)) {
-                bytes = new byte[(int) f.length()];
-                int off = 0, n;
-                while (off < bytes.length && (n = in.read(bytes, off, bytes.length - off)) > 0) {
-                    off += n;
+            // 后端权威文件优先（经 su 读取，不依赖 App 私有目录）
+            String json = RulesConfig.readSystemRulesViaSu();
+            if (json == null) {
+                File f = new File(getContext().getFilesDir(), "rules.json");
+                if (!f.exists()) return new MatrixCursor(new String[]{"json"});
+                byte[] bytes;
+                try (FileInputStream in = new FileInputStream(f)) {
+                    bytes = new byte[(int) f.length()];
+                    int off = 0, n;
+                    while (off < bytes.length && (n = in.read(bytes, off, bytes.length - off)) > 0) {
+                        off += n;
+                    }
                 }
+                json = new String(bytes, StandardCharsets.UTF_8);
             }
-            String json = new String(bytes, StandardCharsets.UTF_8);
             MatrixCursor c = new MatrixCursor(new String[]{"json"});
             c.addRow(new Object[]{json});
             return c;

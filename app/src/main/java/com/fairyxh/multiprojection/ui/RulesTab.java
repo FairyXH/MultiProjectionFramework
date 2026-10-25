@@ -19,7 +19,7 @@ import java.util.List;
 
 /**
  * 规则 Tab：自动授权规则管理（iOS 风格分组卡片）。
- * 支持添加 / 删除规则，规则保存到 App 私有目录并同步到 system_server 可读路径。
+ * 前端只做同步：增删规则直接读写 Hook 后端权威文件 /data/system/mpfw/rules.json（经 su）。
  */
 public final class RulesTab {
     private static final int[] MODE_VALUES = {
@@ -77,9 +77,9 @@ public final class RulesTab {
     }
 
     private void refreshList() {
-        if (listContainer == null) return;
-        listContainer.removeAllViews();
-        List<RulesConfig.Rule> rules = RulesConfig.load(ctx.getFilesDir());
+            if (listContainer == null) return;
+            listContainer.removeAllViews();
+            List<RulesConfig.Rule> rules = RulesConfig.loadForApp(ctx);
         if (rules.isEmpty()) {
             TextView empty = new TextView(ctx);
             empty.setText("暂无规则\n（不配置规则时，本模块不影响任何 App）");
@@ -124,7 +124,7 @@ public final class RulesTab {
         del.setGravity(Gravity.CENTER);
         del.setPadding(0, iOSStyle.dp(ctx, 12), 0, iOSStyle.dp(ctx, 12));
         del.setOnClickListener(v -> {
-            List<RulesConfig.Rule> all = RulesConfig.load(ctx.getFilesDir());
+                    List<RulesConfig.Rule> all = RulesConfig.loadForApp(ctx);
             List<RulesConfig.Rule> next = new ArrayList<>(all);
             // 按内容相等（equals）定位要删除的规则；同一规则（同 appPkg+mode+target）
             // 重复出现时只删第一处，语义上等价于“删掉这条”。
@@ -188,7 +188,7 @@ public final class RulesTab {
                             ? targetInput.getText().toString().trim() : null;
                     if (mode[0] == RulesConfig.MODE_SINGLE_TARGET
                             && (target == null || target.isEmpty())) return;
-                    List<RulesConfig.Rule> all = RulesConfig.load(ctx.getFilesDir());
+                    List<RulesConfig.Rule> all = RulesConfig.loadForApp(ctx);
                     all.add(new RulesConfig.Rule(pkg, mode[0], target));
                     persistRules(all);
                     refreshList();
@@ -205,10 +205,9 @@ public final class RulesTab {
     }
 
     private void persistRules(List<RulesConfig.Rule> rules) {
-        if (RulesConfig.save(ctx.getFilesDir(), rules)) {
+            // 前端只做同步：权威数据始终在 Hook 后端 /data/system/mpfw/rules.json
             RulesConfig.syncToSystemPath(RulesConfig.toJson(rules));
         }
-    }
 
     /** iOS 风格蓝色大按钮（圆角 12dp 实心）。 */
     private static TextView bigBlueButton(Context c, String text) {

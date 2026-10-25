@@ -60,7 +60,7 @@ public final class AboutTab {
                         + "· 拦截 App 的录屏授权请求，命中规则即自动放行；\n"
                         + "· 按规则注入整屏 / 单应用录制会话；\n"
                         + "· 支持多路投影会话并行；\n"
-                        + "· 规则文件经 su 同步到 /data/misc/mpfw/，\n"
+                        + "· 规则文件经 su 同步到 /data/system/mpfw/，\n"
                         + "   system_server 直读，重启立即可用。\n\n"
                         + "仅注入系统进程，绝不注入任何第三方 App。");
         body.setTextColor(iOSStyle.TEXT_SECONDARY);
