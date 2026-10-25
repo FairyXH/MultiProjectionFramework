@@ -108,6 +108,7 @@ public final class ProjectionSelfTestActivity extends Activity {
         if (resultCode != RESULT_OK || data == null) {
             JSONObject row = base(caseName);
             put(row, "result", "consent_cancelled");
+            put(row, "verdict", "cancelled");
             Report.append(this, row);
             showReport();
             return;
@@ -133,6 +134,7 @@ public final class ProjectionSelfTestActivity extends Activity {
             Log.e("MPFw-SelfTest", "capture service request failed", t);
             JSONObject row = base(caseName);
             put(row, "result", "service_start_failed");
+            put(row, "verdict", "blocked");
             put(row, "error", t.toString());
             Report.append(this, row);
             showReport();
@@ -197,6 +199,7 @@ public final class ProjectionSelfTestActivity extends Activity {
                         ? intent.getParcelableExtra("resultData", Intent.class)
                         : intent.getParcelableExtra("resultData");
                 projection = manager.getMediaProjection(intent.getIntExtra("resultCode", 0), resultData);
+                put(report, "projectionAcquired", projection != null);
                 projection.registerCallback(new MediaProjection.Callback() {
                     @Override public void onStop() {
                         put(report, "callbackStop", true);
@@ -214,6 +217,7 @@ public final class ProjectionSelfTestActivity extends Activity {
                         intent.getIntExtra("density", 440),
                         DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, reader.getSurface(), null, handler);
                 put(report, "virtualDisplayId", display.getDisplay().getDisplayId());
+                put(report, "virtualDisplayCreated", true);
                 handler.postDelayed(() -> finish("frame_timeout"), 10000);
             } catch (Throwable t) {
                 put(report, "error", t.getClass().getName() + ": " + t.getMessage());
@@ -260,15 +264,24 @@ public final class ProjectionSelfTestActivity extends Activity {
         private void finish(String result) {
             if (!finished.compareAndSet(false, true)) return;
             put(report, "result", result);
+            put(report, "verdict", "frame_received".equals(result) ? "capture_pass"
+                    : "stopped".equals(result) ? "stopped" : "capture_fail");
+            put(report, "scopeVerified", false);
             put(report, "durationMs", SystemClock.elapsedRealtime() - started);
-            Report.append(this, report);
-            Log.i("MPFw-SelfTest", report.toString());
-            if (display != null) display.release();
-            if (reader != null) reader.close();
-            if (projection != null) projection.stop();
-            if (worker != null) worker.quitSafely();
-            stopForeground(STOP_FOREGROUND_REMOVE);
-            stopSelf();
+            try {
+                if (display != null) display.release();
+                if (reader != null) reader.close();
+                if (projection != null && !report.optBoolean("callbackStop")) projection.stop();
+                if (worker != null) worker.quitSafely();
+            } catch (Throwable t) {
+                put(report, "cleanupError", t.toString());
+            }
+            new Handler(getMainLooper()).postDelayed(() -> {
+                Report.append(this, report);
+                Log.i("MPFw-SelfTest", report.toString());
+                stopForeground(STOP_FOREGROUND_REMOVE);
+                stopSelf();
+            }, 250);
         }
     }
 

@@ -5,6 +5,8 @@
 - **最新约束**：正式检测器必须在模块 App `com.fairyxh.multiprojection` 内；它作为普通第三方 App 申请录屏，同一 APK 在 LSPosed 激活后提供 Hook。临时 `probe.a/b` 仅用于诊断授权链路，不是交付入口。
 - **真机诊断 10:15**：临时探针获取 `RESULT_OK` 后，`resolveService` 找到 `CaptureService`，但 `startForegroundService()` 返回 `null`，服务未创建。系统日志 `Thanox-Core: startServiceLocked block, checkRes false ...CaptureService` 说明设备的 Thanox 拦截服务启动。自测现将此情况写成 `service_start_failed` JSON，已在设备上实测生成 `/sdcard/Android/data/com.fairyxh.mpfw.probe.a/files/projection-self-test.json`。正式模块包是否也受拦截未验证。
 - **部署阻断**：本地手工构建的同包 APK 已可生成，但签名 SHA-256 `fd91baa8...` 与设备已安装 v1.6.0 的 `0ce9df75...` 不一致，无法直接覆盖安装；尚未卸载原模块。LSPosed 数据库 `modules_state` 对本模块 `enabled=0`，作用域含 `android` / `com.android.systemui`。当前无法验证 Hook。原 Ubuntu 构建环境/签名密钥尚未找到。
+- 用户提供 `D:\Files\Develop\Android\keystore\ZhangKey.jks` 和 Key信息.txt；仅用于比对证书，SHA-256 为 `4a306d5b...`，仍不匹配已安装模块。已请求原 debug.keystore 或备份后重装方案。
+- 自测 JSON 增加 `verdict`、`projectionAcquired`、`virtualDisplayCreated`、`scopeVerified=false`；结束时先停止投影再延时写报告，使 `onStop` 回调有机会入报告。`scopeVerified=false` 明确当前公共 API 的帧采样不能单独证明整屏/单应用范围。21 个 Java 源文件用 JDK 17 + Android 37.1 + libxposed API 102 手工编译通过；尚未真机执行新版本。
 
 - 当前工作区：Windows `D:\Files\Develop\Android\MultiProjectionFramework`，ADB 设备 `3B6F6JE910B4WVXT`（PKG110 / Android 15），已安装模块 v1.6.0；开始时 Git 工作区干净。
 - 发现 v1.6.0 `MultiSessionHook.onStartProjectionLocked` 在平移旧投影时写 `old.mToken=null`，但 `isActiveInTable` 以 `mToken!=null` 判断活跃。此处与“旧投影继续可用”目标冲突，待修复并真机复测。
