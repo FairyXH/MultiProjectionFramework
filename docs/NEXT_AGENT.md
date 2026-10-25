@@ -1,5 +1,11 @@
 # NEXT_AGENT.md — Agent 接力文档
 
+## [2026-10-25] 等待可见后仍失败：直接置前触发系统 force-stop
+
+- 23:01:03 后台夸克 task 1371 `visible=false`。模块 03.394 调用 `moveTaskToFront`，系统 03.457 以 system_server PID 5098 `Force stopping com.quark.browser`，03.559 等待代码才观察到任务可见，投影 03.708 在建 VD 前停止。故延长等待并不能避免进程被杀。
+- 对照测试：按 Home 后用标准 launcher Intent 打开夸克，前后 PID 均为 21349，未出现 force-stop。提交 `90e6aa0` 改为通过包管理器的 launcher Intent 临时回到夸克，仍校验原 Task ID 可见后才继续录制；同时给 AMS forceStopPackage 系列方法加仅针对夸克的调用栈诊断。如果仍被系统强制结束，下一轮读取 `force-stop trace` 找到实际调用方。
+- 新 APK 已构建，**待安装重启后验证**。普通 launcher 测试只证明该入口在独立场景不杀进程，截图流程仍需真机验证。
+
 ## [2026-10-25] 后台置前需等待任务可见，第三次/隔一段时间仍失败
 
 - 用户确认新版从桌面连续两次截图正确，之后再次触发夸克 Toast 失败并被系统结束；用户怀疑按时间而非次数。日志显示 22:33:20 首次投影时 task 1362 `visible=true`，22:33:33 投影停止；22:33:34 新投影时 task 已 `visible=false`。模块在 34.917 发起置前，但 34.938 会话建到 WMS 时仍 `visible=false`，35.014 系统 force-stop 夸克。
