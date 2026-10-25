@@ -162,7 +162,7 @@ public final class AutoGrantHook {
                             if (result != null && rule != null) {
                                 if (!isRuleReady(rule)) {
                                     // 竞态保护：授权瞬间单应用目标已不在前台 -> 立即停掉投影，
-                                    // 禁止 mSession 为 null 时落成整屏录制。
+                                    // 禁止 mSession 为 null 时落成整屏录制，并明确提示用户。
                                     logW("single-app target lost after grant, stop projection to avoid "
                                             + "global leak: pkg=" + pkg);
                                     try {
@@ -170,6 +170,7 @@ public final class AutoGrantHook {
                                     } catch (Throwable t) {
                                         logW("stop projection fallback failed: " + t);
                                     }
+                                    showToast(ctx, "单应用录制目标不可用，本次已取消自动授权，请重新发起");
                                     return result;
                                 }
                                 // 规则内 App 才补 AppOps 持久化（等效整屏弹窗授权语义），
@@ -238,6 +239,17 @@ public final class AutoGrantHook {
                     });
         } catch (Throwable t) {
             logW("hook MediaProjection.stop failed: " + t);
+        }
+    }
+
+    /** system_server 上下文弹 Toast（竞态降级时给用户明确提示）。 */
+    private static void showToast(android.content.Context ctx, String msg) {
+        try {
+            if (ctx != null) {
+                android.widget.Toast.makeText(ctx, msg, android.widget.Toast.LENGTH_LONG).show();
+            }
+        } catch (Throwable t) {
+            logW("showToast failed: " + t);
         }
     }
 

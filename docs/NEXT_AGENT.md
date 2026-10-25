@@ -624,13 +624,16 @@ export GRADLE_USER_HOME=/opt/gradle-home
 
 ### 实况
 - /data/system/mpfw/rules.json 已是 `{"appPkg":"com.zmzx.college.search","mode":2,"targetPkg":"com.tencent.mm"}`。
-- 该真机 **未安装微信**（`pm list packages | grep com.tencent.mm` → 空）→ 目标永远无法解析。
+- **微信已安装且正在运行**：user0 `com.tencent.mm`（进程 pid 19381 等）+ 克隆 user999 也有 com.tencent.mm。
+  （注意：`pm list packages` 输出带 `package:` 前缀，用 `grep -x` 整行匹配会误判“未安装”。）
 
 ### 修复（AutoGrantHook.java）
 - `hasProjectionPermission`：单应用规则且目标不可解析（target 为空 / `findForegroundTask` 无命中）
   → 返回 FALSE，回退原生授权窗（不确定即弹窗，禁止 auto-grant 后落成整屏录制）。
-- `createProjectionInternal`：竞态保护——授权瞬间目标丢失 → 立即 `stop()` 该投影，防止整屏泄露。
+- `createProjectionInternal`：竞态保护——授权瞬间目标丢失 → 立即 `stop()` 该投影，防止整屏泄露，
+  并 **Toast 提示“单应用录制目标不可用，本次已取消自动授权，请重新发起”**（system_server 上下文弹）。
 - `isRuleReady()`：整屏规则恒就绪；单应用要求目标非空且在前台可解析。
+- 微信在跑时 findForegroundTask 能命中其 task（含 user999 克隆实例），走正常 auto-grant + 单应用注入。
 
 ### 过渡与验证
 - 已装新包；/data/misc 置 `[]`（旧运行 hook 读到空规则 → 立即恢复原生弹窗，不再整屏自动授权）。
