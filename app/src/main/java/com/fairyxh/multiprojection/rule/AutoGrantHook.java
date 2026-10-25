@@ -272,11 +272,17 @@ public final class AutoGrantHook {
                             logI("capture task visibility: pkg=" + pkg + " taskId="
                                     + (task == null ? -1 : taskId(task)) + " visible=" + visible);
                             if (Boolean.FALSE.equals(visible)) {
-                                int id = taskId(task);
-                                if (id >= 0 && moveTaskToFront(id)) {
-                                    sRaisedTasks.put(thiz, id);
-                                    logI("raised invisible capture task: pkg=" + pkg
-                                            + " taskId=" + id);
+                                if (CaptureSettings.readForSystem() == CaptureSettings.CANCEL_CAPTURE) {
+                                    logI("cancelled invisible capture task: pkg=" + pkg);
+                                    thiz.getClass().getDeclaredMethod("stop").invoke(thiz);
+                                    showToast(ctx, "目标应用在后台，本次单应用截图已取消");
+                                } else {
+                                    int id = taskId(task);
+                                    if (id >= 0 && moveTaskToFront(id)) {
+                                        sRaisedTasks.put(thiz, id);
+                                        logI("raised invisible capture task: pkg=" + pkg
+                                                + " taskId=" + id);
+                                    }
                                 }
                             }
                         }
