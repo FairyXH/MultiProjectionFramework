@@ -146,15 +146,20 @@ public final class AutoGrantHook {
                         String pkg = args != null && args.length > 1 ? String.valueOf(args[1]) : null;
                         android.content.Context ctx = resolveContext(chain);
                         RulesConfig.Rule rule = RuleStore.findRule(ctx, pkg);
-                        if (rule != null && result != null) {
-                            // 为投影预置 ContentRecordingSession：
-                            // 整屏 -> createDisplaySession(0)；单应用 -> createTaskSession(targetPkg)
-                            // 免弹窗分支创建的投影 mSession 为 null，VD 创建会失败 -> 搜题酱重试
-                            injectContentSession(result, projection, crs, rule);
-                            // 同步授予 AppOps OP_PROJECT_MEDIA(46)，等效正常弹窗授权的持久化：
-                            // hasProjectionPermission 原逻辑依赖 AppOps noteOp==0 返回 true；
-                            // 仅 hook 返回 true 会让服务端实际权限仍 reject -> 投影无效 -> 反复重试
+                        if (result != null) {
+                            // 无条件持久化 PROJECT_MEDIA AppOps：
+                            // ColorOS createProjectionInternal 仅 isPermanentGrant=true（整屏弹窗）
+                            // 会 mAppOps.setMode(46, uid, pkg, 0)；单应用授权传 false → 授权不持久化，
+                            // 下次请求重新弹窗（用户感知“截图失败+掉授权”）。
+                            // createProjectionInternal 只由系统授权流程调用，补 grant 等效整屏授权语义
+                            //（用户已明确允许过一次），持久化后 hasProjectionPermission=true → 免弹窗直达。
                             grantProjectMediaAppOp(chain, ctx, uid, pkg);
+                            if (rule != null) {
+                                // 为命中规则投影预置 ContentRecordingSession：
+                                // 整屏 -> createDisplaySession(0)；单应用 -> createTaskSession(targetPkg)
+                                // 免弹窗分支创建的投影 mSession 为 null，VD 创建会失败 -> 搜题酱重试
+                                injectContentSession(result, projection, crs, rule);
+                            }
                         }
                         return result;
                     } catch (Throwable t) {
