@@ -1,5 +1,14 @@
 # NEXT_AGENT.md — Agent 接力文档
 
+## [2026-10-25 10:56] 修复停止连带：新增 CallbackDelegate.dispatchStop 过滤 Hook（待重启验证）
+
+- **根因已通过反编译锁定**：`MediaProjectionManagerService$CallbackDelegate.dispatchStop(projection)` 遍历 `mClientCallbacks.values()` **全量分发 stop 通知**（AOSP 单槽假设，日志证据 `MediaProjection(346) Dispatch stop` + `MediaProjection(32337) Dispatch stop` 在同一 10:39:52.017）。多会话下 stop B 会误 stop 表内 A（前一轮并行实测 A verdict=stopped/103帧/16.9s）。
+- **修复（commit 待定）**：`MultiSessionHook` 新增第 5 个 hook —— `CallbackDelegate.dispatchStop` 拦截后改为：只手动通知该投影自己的 `mCallback`（反射 `onStop()`），watcher 仍全量通知；用 delegate 的 `mHandler.post` 异步分发避免 mLock 内 binder 重入死锁；oplus 录屏仍走原方法。日志 `CallbackDelegate.dispatchStop filtered: ... clientOnly=true watchers=N table=N`。
+- **构建/安装**：`scripts/build-manual-apk.ps1` 输出 `artifacts/manual/mpfw-current.apk`，`adb install -r` Success（设备仍 v1.6.5-manual/65，仅 dex 更新）。**需用户手动重启 system_server 后验证**（约定重启后暂停等指令）。
+- **验证要点**：重启后 grep 日志应见 `MultiSessionHook installed (5 core hooks)`；重复并行实测 B 停止后 A 应继续录满 holdMs（不再被连带 stop）；单客户端回归（full/choice/fixed_choice/cancel、取消不误伤）。
+- **反编译资产已入库目录**：`artifacts/reversing/`（services.jar/oplus-services.jar/framework.jar/oplus-framework.jar + jadx 反编译输出 + jadx 工具，artifacts/ 已 gitignore）。关键发现已记录于本文档，无需重复反编译。
+- **待办**：重启验证修复；`scopeVerified=false` 的真实画面范围/不可检测性证据；整理正式测试报告。
+
 ## [2026-10-25 10:42] 并行测试：Token 层平移成功，但发现 B 停止连带 A 被 stop（新 bug）
 
 - **并行实测（A=模块 App full holdMs=30000，B=probe.a full holdMs=15000，B 在 A 录制 16s 后授权）**：

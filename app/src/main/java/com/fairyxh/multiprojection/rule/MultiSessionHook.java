@@ -170,7 +170,18 @@ public final class MultiSessionHook {
                     return chain.proceed();
                 });
 
-        logI("MultiSessionHook installed (4 core hooks)");
+        // ---- 5. CallbackDelegate.dispatchStop：修正全局 client 分发 ----
+        // ColorOS 的 CallbackDelegate.dispatchStop 遍历 mClientCallbacks.values() 把 stop
+        // 通知发给所有已注册 client（AOSP 单槽假设）。多会话下 stop B 会误 stop 表内 A。
+        // 改为只通知该投影自己的 client callback，并保留 watcher 全量通知。
+        Class<?> callbackDelegate = Class.forName(SERVER_CLASS + "$CallbackDelegate", false, cl);
+        final Method delegateDispatchStop = callbackDelegate.getDeclaredMethod("dispatchStop", projection);
+        delegateDispatchStop.setAccessible(true);
+        sApi.hook(delegateDispatchStop)
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .intercept(chain -> onDelegateDispatchStop(chain, projection));
+
+        logI("MultiSessionHook installed (5 core hooks)");
     }
 
     // ---- 核心处理器（用 Object chain 参数，避免编译依赖非公开 HookCallback 类型） ----
@@ -275,10 +286,62 @@ public final class MultiSessionHook {
             logI("stopProjectionLocked current: pkg=" + pkg + " stopped (table=" + sTable.size() + ")");
             return result;
         } catch (Throwable t) {
-            logW("onStopProjectionLocked failed, fallback: " + t);
-            return proceed(chain);
-        }
-    }
+                    logW("onStopProjectionLocked failed, fallback: " + t);
+                    return proceed(chain);
+                }
+            }
+
+            /**
+             * CallbackDelegate.dispatchStop 修正：只通知该投影自己的 client callback。
+             * 原生实现对 mClientCallbacks.values() 全量分发（AOSP 单槽假设），多会话下会误 stop
+             * 表内其他投影。watcher 仍按原语义全量通知（外层本就应对所有 watcher 广播投影停止）。
+             * 用 delegate 的 mHandler.post 异步分发，避免在 mLock 内同步 binder 调用造成重入死锁。
+             */
+            private static Object onDelegateDispatchStop(Object chain, Class<?> projectionCls) {
+                try {
+                    Object proj = chainArg0(chain);
+                    if (proj == null || "com.oplus.screenrecorder".equals(pkgOf(proj))) {
+                        return proceed(chain);
+                    }
+                    Object delegate = chainThis(chain);
+                    if (delegate == null) {
+                        return proceed(chain);
+                    }
+                    Object handler = readField(delegate, "mHandler");
+                    Object clientCb = readField(proj, "mCallback");
+                    Object watchers = readField(delegate, "mWatcherCallbacks");
+                    int watcherCount = watchers instanceof Map ? ((Map<?, ?>) watchers).size() : -1;
+                    if (clientCb != null && handler != null) {
+                        final Object cb = clientCb;
+                        handler.getClass().getMethod("post", Runnable.class).invoke(handler, (Runnable) () -> {
+                            try {
+                                cb.getClass().getMethod("onStop").invoke(cb);
+                            } catch (Throwable t) {
+                                logW("client onStop dispatch failed: " + t);
+                            }
+                        });
+                    }
+                    if (watchers instanceof Map && handler != null) {
+                        final Object info = proj.getClass().getMethod("getProjectionInfo").invoke(proj);
+                        for (Object w : ((Map<?, ?>) watchers).values()) {
+                            final Object watcher = w;
+                            handler.getClass().getMethod("post", Runnable.class).invoke(handler, (Runnable) () -> {
+                                try {
+                                    watcher.getClass().getMethod("onStop", info.getClass()).invoke(watcher, info);
+                                } catch (Throwable t) {
+                                    logW("watcher onStop dispatch failed: " + t);
+                                }
+                            });
+                        }
+                    }
+                    logI("CallbackDelegate.dispatchStop filtered: pkg=" + pkgOf(proj)
+                            + " clientOnly=true watchers=" + watcherCount + " table=" + sTable.size());
+                    return null; // 跳过原方法：避免全局 client callbacks 被误 stop
+                } catch (Throwable t) {
+                    logW("onDelegateDispatchStop failed, fallback: " + t);
+                    return proceed(chain);
+                }
+            }
 
     // ---- 反射辅助 ----
 
