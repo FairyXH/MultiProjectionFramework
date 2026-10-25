@@ -25,11 +25,13 @@ public final class ProjectionProcessProtection {
     private static volatile Set<String> protectedPackages = Collections.emptySet();
     private static volatile long lastRefresh;
     private static volatile boolean installed;
+    private static volatile Context systemContext;
 
     private ProjectionProcessProtection() {}
 
     public static synchronized void install(XposedInterface api, ClassLoader cl, Context context) {
-        if (installed || api == null || context == null) return;
+        if (installed || api == null) return;
+        systemContext = context;
         try {
             Class<?> ams = Class.forName("com.android.server.am.ActivityManagerService", false, cl);
             Class<?> processList = Class.forName("com.android.server.am.ProcessList", false, cl);
@@ -67,7 +69,8 @@ public final class ProjectionProcessProtection {
             installed = true;
             Thread refreshThread = new Thread(() -> {
                 while (true) {
-                    refresh(context);
+                    Context current = systemContext;
+                    if (current != null) refresh(current);
                     SystemClock.sleep(REFRESH_MS);
                 }
             }, "MPFw-ProcessProtect");
@@ -77,6 +80,12 @@ public final class ProjectionProcessProtection {
         } catch (Throwable t) {
             Log.e(TAG, "hook install failed", t);
         }
+    }
+
+    public static void setContext(Context context) {
+        if (context == null || systemContext != null) return;
+        systemContext = context;
+        refresh(context);
     }
 
     private static boolean isProtected(String pkg, int userId) {

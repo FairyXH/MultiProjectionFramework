@@ -54,9 +54,6 @@ public final class AutoGrantHook {
     /** 后台自身任务临时置前的投影；停止时仅在任务仍位于前台时返回桌面。 */
     private static final java.util.Map<Object, Integer> sRaisedTasks =
             java.util.Collections.synchronizedMap(new java.util.WeakHashMap<Object, Integer>());
-    private static volatile Object sGuardedProjection;
-    private static volatile String sGuardedPackage;
-    private static volatile long sGuardUntil;
     /** 最近一次自动授权的投影（串行使用，consent 晚到回调时定位用）。 */
     private static volatile Object sLastAutoGrantProjection;
 
@@ -117,7 +114,6 @@ public final class AutoGrantHook {
         Class<?> binderService = Class.forName(BINDER_SERVICE, false, cl);
         Class<?> projection = Class.forName(PROJECTION_INNER, false, cl);
         Class<?> crs = Class.forName("android.view.ContentRecordingSession", false, cl);
-        installForceStopTrace(cl);
 
     // 1. hasProjectionPermission(uid, pkg) -> true（命中规则时）=> 自动授权不弹窗
             final Method hasPerm = binderService.getDeclaredMethod("hasProjectionPermission", int.class, String.class);
@@ -257,11 +253,6 @@ public final class AutoGrantHook {
                             logI("projection.stop: pkg=" + pkgOfProjection(thiz) + " (state read fail: " + t + ")");
                         }
                         Object result = chain.proceed();
-                        if (sGuardedProjection == thiz) {
-                            sGuardedProjection = null;
-                            sGuardedPackage = null;
-                            sGuardUntil = 0L;
-                        }
                         Integer raisedTaskId = sRaisedTasks.remove(thiz);
                         if (raisedTaskId != null) restoreHomeIfTaskStillFront(raisedTaskId);
                         return result;
@@ -433,46 +424,6 @@ public final class AutoGrantHook {
         }
     }
 
-    private static void installForceStopTrace(ClassLoader cl) {
-        try {
-            Class<?> ams = Class.forName("com.android.server.am.ActivityManagerService", false, cl);
-            for (Method method : ams.getDeclaredMethods()) {
-                if (!method.getName().startsWith("forceStopPackage")) continue;
-                method.setAccessible(true);
-                sApi.hook(method)
-                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                        .intercept(chain -> {
-                            if (chain.getArgs() != null
-                                    && chain.getArgs().contains("com.quark.browser")) {
-                                StackTraceElement[] frames = Thread.currentThread().getStackTrace();
-                                StringBuilder trace = new StringBuilder(method.getName());
-                                for (int i = 3; i < Math.min(frames.length, 18); i++) {
-                                    trace.append(" <- ").append(frames[i]);
-                                }
-                                logW("force-stop trace: " + trace);
-                                if (method.getReturnType() == Void.TYPE
-                                        && isShortXForceStop(frames, "com.quark.browser")) {
-                                    logI("suppressed ShortX force-stop during task capture: com.quark.browser");
-                                    return null;
-                                }
-                            }
-                            return chain.proceed();
-                        });
-            }
-        } catch (Throwable t) {
-            logW("force-stop trace hook unavailable: " + t);
-        }
-    }
-
-    private static boolean isShortXForceStop(StackTraceElement[] frames, String pkg) {
-        if (!pkg.equals(sGuardedPackage) || sGuardedProjection == null
-                || android.os.SystemClock.uptimeMillis() >= sGuardUntil) return false;
-        for (StackTraceElement frame : frames) {
-            if ("ihoi.pwby.oOOOoo".equals(frame.getClassName())) return true;
-        }
-        return false;
-    }
-
     /** 先把后台任务置前，再让 WMS 建立录制源；VD 创建回调已经太晚。 */
     private static boolean prepareBackgroundTask(Object projection) throws Throwable {
         if (projection == null || sRaisedTasks.containsKey(projection)) return true;
@@ -480,11 +431,6 @@ public final class AutoGrantHook {
         String pkg = pkgOfProjection(projection);
         RulesConfig.Rule rule = ctx == null ? null : RuleStore.findRule(ctx, pkg);
         if (rule == null || rule.mode != RulesConfig.MODE_SINGLE_SELF) return true;
-        if (CaptureSettings.readForSystem() == CaptureSettings.RAISE_TASK) {
-            sGuardedProjection = projection;
-            sGuardedPackage = pkg;
-            sGuardUntil = android.os.SystemClock.uptimeMillis() + 30000L;
-        }
         Object task = findTask(pkg, false);
         Boolean visible = task == null ? null : taskVisible(task);
         logI("prepare capture task: pkg=" + pkg + " taskId="
@@ -630,7 +576,10 @@ public final class AutoGrantHook {
             logW("resolveContext failed: " + t);
         }
         if (resolved == null) resolved = sContext;
-        if (resolved != null) sResolvedContext = resolved;
+        if (resolved != null) {
+            sResolvedContext = resolved;
+            ProjectionProcessProtection.setContext(resolved);
+        }
         return resolved;
     }
 

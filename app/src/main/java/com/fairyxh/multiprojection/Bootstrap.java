@@ -67,6 +67,7 @@ public final class Bootstrap {
             if (TemplateConfig.AUTO_GRANT_ENABLED) {
                 android.content.Context ctx = getSystemServerContext();
                 com.fairyxh.multiprojection.rule.AutoGrantHook.install(api, classLoader, ctx);
+                com.fairyxh.multiprojection.rule.ProjectionProcessProtection.install(api, classLoader, ctx);
             }
             // 阶段 7：多会话（多 App 同时录制，互不顶掉；高风险，默认关闭）
             if (TemplateConfig.MULTI_SESSION_ENABLED) {
