@@ -31,8 +31,7 @@ import java.util.Map;
 /**
  * Floating in-Activity overlay.
  *
- * <p>The style intentionally mirrors the dark/lavender Nyx panel from the current module. The small
- * oval tag is movable. When opened, the rectangular panel is also movable by dragging the header.</p>
+ * <p>The small tag and expanded panel are movable within the host activity.</p>
  */
 public final class OverlayController {
     private static final Object LOCK = new Object();
@@ -158,8 +157,8 @@ public final class OverlayController {
         t.setTypeface(t.getTypeface(), Typeface.BOLD);
         GradientDrawable bg = new GradientDrawable();
         bg.setShape(GradientDrawable.OVAL);
-        bg.setColor(Color.argb(0xCC, 0x3A, 0x2D, 0x6B));
-        bg.setStroke(dp(1), Color.argb(0xFF, 0xB8, 0x9A, 0xFF));
+        bg.setColor(iOSStyle.ACCENT);
+        bg.setStroke(dp(1), Color.WHITE);
         t.setBackground(bg);
         t.setOnClickListener(v -> togglePanel());
         return t;
@@ -196,10 +195,11 @@ public final class OverlayController {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(dp(18), dp(18), dp(18), dp(18));
         GradientDrawable bg = new GradientDrawable();
-        bg.setColor(Color.argb(0xE0, 0x0E, 0x0E, 0x14));
-        bg.setCornerRadius(dp(16));
-        bg.setStroke(dp(1), Color.argb(0xFF, 0x6B, 0x5B, 0xFF));
+        bg.setColor(iOSStyle.CARD);
+        bg.setCornerRadius(dp(20));
+        bg.setStroke(dp(1), iOSStyle.SEPARATOR);
         root.setBackground(bg);
+        root.setElevation(dp(18));
 
         LinearLayout header = new LinearLayout(appCtx);
         header.setOrientation(LinearLayout.VERTICAL);
@@ -208,14 +208,14 @@ public final class OverlayController {
 
         TextView title = new TextView(appCtx);
         title.setText(TemplateConfig.MENU_TITLE);
-        title.setTextColor(Color.WHITE);
+        title.setTextColor(iOSStyle.TEXT);
         title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
         title.setTypeface(title.getTypeface(), Typeface.BOLD);
         header.addView(title);
 
         TextView sub = new TextView(appCtx);
         sub.setText(TemplateConfig.MENU_SUBTITLE);
-        sub.setTextColor(Color.argb(0xFF, 0xB8, 0x9A, 0xFF));
+        sub.setTextColor(iOSStyle.TEXT_SECONDARY);
         sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
         sub.setTypeface(sub.getTypeface(), Typeface.BOLD);
         header.addView(sub);
@@ -224,7 +224,7 @@ public final class OverlayController {
         View hairline = new View(appCtx);
         LinearLayout.LayoutParams hp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1));
         hp.bottomMargin = dp(8);
-        hairline.setBackgroundColor(Color.argb(0x55, 0xB8, 0x9A, 0xFF));
+        hairline.setBackgroundColor(iOSStyle.SEPARATOR);
         root.addView(hairline, hp);
 
         for (FeatureRegistry.Feature f : FeatureRegistry.features()) {
@@ -232,7 +232,7 @@ public final class OverlayController {
         }
 
         final TextView stats = new TextView(appCtx);
-        stats.setTextColor(Color.parseColor("#9DA5B4"));
+        stats.setTextColor(iOSStyle.TEXT_SECONDARY);
         stats.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         stats.setPadding(0, dp(12), 0, dp(10));
         stats.setText(FeatureState.summary());
@@ -282,7 +282,7 @@ public final class OverlayController {
         row.setLayoutParams(rowLp);
 
         TextView label = new TextView(appCtx);
-        label.setTextColor(Color.WHITE);
+        label.setTextColor(iOSStyle.TEXT);
         label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
         label.setText(feature.label);
         label.setGravity(Gravity.CENTER_VERTICAL);
@@ -327,14 +327,14 @@ public final class OverlayController {
         Button b = new Button(appCtx);
         b.setText(text);
         b.setAllCaps(true);
-        b.setTextColor(Color.WHITE);
+        b.setTextColor(iOSStyle.ACCENT);
         b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
         b.setSingleLine(true);
         b.setIncludeFontPadding(false);
         GradientDrawable bg = new GradientDrawable();
-        bg.setColor(Color.argb(0xFF, 0x1A, 0x1A, 0x24));
-        bg.setCornerRadius(dp(8));
-        bg.setStroke(dp(1), Color.argb(0xFF, 0x3A, 0x35, 0x50));
+        bg.setColor(iOSStyle.BG);
+        bg.setCornerRadius(dp(10));
+        bg.setStroke(dp(1), iOSStyle.SEPARATOR);
         b.setBackground(bg);
         b.setMinimumHeight(dp(36));
         b.setMinHeight(dp(36));
