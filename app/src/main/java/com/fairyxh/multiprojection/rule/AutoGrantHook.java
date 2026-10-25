@@ -318,12 +318,11 @@ public final class AutoGrantHook {
         }
     }
 
-    /** consent 最终化拦截：把我们注入的 task 会话换回入参，避免被整屏会话覆盖。 */
-    private static Object interceptConsentSession(Object chainObj, String tag) {
+    /** 在原方法把会话交给 WMS 前替换入参；事后只改 mSession 无法切换已启动的镜像。 */
+    private static Object interceptConsentSession(XposedInterface.Chain chain, String tag) throws Throwable {
         try {
-            Object argsObj = chainObj.getClass().getMethod("getArgs").invoke(chainObj);
-            Object[] args = argsObj == null ? null : ((java.util.List<?>) argsObj).toArray();
-            Object proj = currentConsentProjection(chainObj.getClass().getMethod("getThisObject").invoke(chainObj));
+            Object[] args = chain.getArgs() == null ? null : chain.getArgs().toArray();
+            Object proj = currentConsentProjection(chain.getThisObject());
             if (proj == null) proj = sLastAutoGrantProjection;
             Object ours = proj == null ? null : sInjectedTaskSessions.get(proj);
             if (ours == null) {
@@ -345,20 +344,17 @@ public final class AutoGrantHook {
                     + describeSession(args == null || args.length == 0 ? null : args[0]));
             if (ours != null && args != null && args.length > 0 && args[0] != ours) {
                 args[0] = ours;
-                Object r = proceedWithArgs(chainObj, args);
-                if (r != null) {
-                    reassertTaskSession(proj, ours, tag);
-                    return r;
-                }
-                logW("consent intercept " + tag + ": proceedWith unavailable, post-assert only");
+                logI("consent intercept " + tag + ": replacing session before WMS call");
+                Object result = chain.proceed(args);
+                reassertTaskSession(proj, ours, tag);
+                return result;
             }
-            Object res = chainObj.getClass().getMethod("proceed").invoke(chainObj);
+            Object res = chain.proceed();
             if (ours != null) reassertTaskSession(proj, ours, tag);
             return res;
         } catch (Throwable t) {
             logW("consent intercept " + tag + " failed: " + t);
-            try { return chainObj.getClass().getMethod("proceed").invoke(chainObj); }
-            catch (Throwable t2) { return null; }
+            throw t;
         }
     }
 
@@ -416,19 +412,6 @@ public final class AutoGrantHook {
         }
     }
 
-    /** 尝试带参继续（proceedWith）；不支持时返回 null。 */
-    private static Object proceedWithArgs(Object chainObj, Object[] args) {
-        try {
-            for (Method m : chainObj.getClass().getMethods()) {
-                if ("proceedWith".equals(m.getName())) {
-                    m.setAccessible(true);
-                    return m.invoke(chainObj, (Object) args);
-                }
-            }
-        } catch (Throwable ignored) {
-        }
-        return null;
-    }
 
     /** 从 MediaProjection 实例（内部类）读 public 字段 packageName。 */
     private static String pkgOfProjection(Object projection) {
