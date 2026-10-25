@@ -51,6 +51,7 @@ public final class ProjectionSelfTestActivity extends Activity {
     @Override
     protected void onCreate(android.os.Bundle state) {
         super.onCreate(state);
+        Log.i("MPFw-SelfTest", "activity created package=" + getPackageName());
         LinearLayout layout = new LinearLayout(this);
         layout.setOrientation(LinearLayout.VERTICAL);
         layout.setPadding(32, 32, 32, 32);
@@ -82,6 +83,7 @@ public final class ProjectionSelfTestActivity extends Activity {
         if (!CASE_FULL.equals(caseName) && !CASE_CHOICE.equals(caseName)
                 && !CASE_FIXED_CHOICE.equals(caseName)) return;
         currentCase = caseName;
+        Log.i("MPFw-SelfTest", "request case=" + caseName + " package=" + getPackageName());
         requestTime = SystemClock.elapsedRealtime();
         MediaProjectionManager manager = (MediaProjectionManager) getSystemService(MEDIA_PROJECTION_SERVICE);
         Intent request;
@@ -100,6 +102,8 @@ public final class ProjectionSelfTestActivity extends Activity {
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode != REQUEST_CAPTURE) return;
+        Log.i("MPFw-SelfTest", "consent result case=" + currentCase + " code=" + resultCode
+                + " hasData=" + (data != null));
         String caseName = currentCase;
         if (resultCode != RESULT_OK || data == null) {
             JSONObject row = base(caseName);
@@ -108,17 +112,31 @@ public final class ProjectionSelfTestActivity extends Activity {
             showReport();
             return;
         }
-        DisplayMetrics metrics = getResources().getDisplayMetrics();
-        Intent service = new Intent(this, CaptureService.class);
-        service.putExtra(EXTRA_CASE, caseName);
-        service.putExtra("resultCode", resultCode);
-        service.putExtra("resultData", data);
-        service.putExtra("requestElapsedMs", SystemClock.elapsedRealtime() - requestTime);
-        service.putExtra("width", metrics.widthPixels);
-        service.putExtra("height", metrics.heightPixels);
-        service.putExtra("density", metrics.densityDpi);
-        startForegroundService(service);
-        status.setText("授权成功，正在等待画面：" + caseName);
+        try {
+            DisplayMetrics metrics = getResources().getDisplayMetrics();
+            Intent service = new Intent(this, CaptureService.class);
+            service.putExtra(EXTRA_CASE, caseName);
+            service.putExtra("resultCode", resultCode);
+            service.putExtra("resultData", data);
+            service.putExtra("requestElapsedMs", SystemClock.elapsedRealtime() - requestTime);
+            service.putExtra("width", metrics.widthPixels);
+            service.putExtra("height", metrics.heightPixels);
+            service.putExtra("density", metrics.densityDpi);
+            Log.i("MPFw-SelfTest", "starting capture service " + service.getComponent());
+            Log.i("MPFw-SelfTest", "capture service resolved="
+                    + getPackageManager().resolveService(service, 0));
+            android.content.ComponentName started = startForegroundService(service);
+            Log.i("MPFw-SelfTest", "capture service requested=" + started);
+            if (started == null) throw new IllegalStateException("startForegroundService returned null");
+            status.setText("授权成功，正在等待画面：" + caseName);
+        } catch (Throwable t) {
+            Log.e("MPFw-SelfTest", "capture service request failed", t);
+            JSONObject row = base(caseName);
+            put(row, "result", "service_start_failed");
+            put(row, "error", t.toString());
+            Report.append(this, row);
+            showReport();
+        }
     }
 
     private void showReport() {
@@ -130,7 +148,6 @@ public final class ProjectionSelfTestActivity extends Activity {
         JSONObject row = new JSONObject();
         put(row, "case", caseName);
         put(row, "timeMs", System.currentTimeMillis());
-        put(row, "package", "com.fairyxh.multiprojection");
         put(row, "sdk", Build.VERSION.SDK_INT);
         return row;
     }
@@ -155,8 +172,15 @@ public final class ProjectionSelfTestActivity extends Activity {
         public IBinder onBind(Intent intent) { return null; }
 
         @Override
+        public void onCreate() {
+            super.onCreate();
+            Log.i("MPFw-SelfTest", "capture service created");
+        }
+
+        @Override
         public int onStartCommand(Intent intent, int flags, int startId) {
             if (intent == null || report != null) return START_NOT_STICKY;
+            Log.i("MPFw-SelfTest", "capture service start package=" + getPackageName());
             report = base(intent.getStringExtra(EXTRA_CASE));
             put(report, "requestElapsedMs", intent.getLongExtra("requestElapsedMs", -1));
             started = SystemClock.elapsedRealtime();
@@ -254,6 +278,7 @@ public final class ProjectionSelfTestActivity extends Activity {
         }
 
         private static synchronized void append(Context context, JSONObject row) {
+            put(row, "package", context.getPackageName());
             JSONArray array;
             try { array = new JSONArray(read(context)); }
             catch (Throwable ignored) { array = new JSONArray(); }

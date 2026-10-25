@@ -2,6 +2,10 @@
 
 ## [2026-10-25] 本机 ADB 复测与日志改造（进行中）
 
+- **最新约束**：正式检测器必须在模块 App `com.fairyxh.multiprojection` 内；它作为普通第三方 App 申请录屏，同一 APK 在 LSPosed 激活后提供 Hook。临时 `probe.a/b` 仅用于诊断授权链路，不是交付入口。
+- **真机诊断 10:15**：临时探针获取 `RESULT_OK` 后，`resolveService` 找到 `CaptureService`，但 `startForegroundService()` 返回 `null`，服务未创建。系统日志 `Thanox-Core: startServiceLocked block, checkRes false ...CaptureService` 说明设备的 Thanox 拦截服务启动。自测现将此情况写成 `service_start_failed` JSON，已在设备上实测生成 `/sdcard/Android/data/com.fairyxh.mpfw.probe.a/files/projection-self-test.json`。正式模块包是否也受拦截未验证。
+- **部署阻断**：本地手工构建的同包 APK 已可生成，但签名 SHA-256 `fd91baa8...` 与设备已安装 v1.6.0 的 `0ce9df75...` 不一致，无法直接覆盖安装；尚未卸载原模块。LSPosed 数据库 `modules_state` 对本模块 `enabled=0`，作用域含 `android` / `com.android.systemui`。当前无法验证 Hook。原 Ubuntu 构建环境/签名密钥尚未找到。
+
 - 当前工作区：Windows `D:\Files\Develop\Android\MultiProjectionFramework`，ADB 设备 `3B6F6JE910B4WVXT`（PKG110 / Android 15），已安装模块 v1.6.0；开始时 Git 工作区干净。
 - 发现 v1.6.0 `MultiSessionHook.onStartProjectionLocked` 在平移旧投影时写 `old.mToken=null`，但 `isActiveInTable` 以 `mToken!=null` 判断活跃。此处与“旧投影继续可用”目标冲突，待修复并真机复测。
 - 已修正上述自相矛盾的状态变更：平移旧投影时保留 `mToken`，优先用投影 `this$0` 取得服务实例、回退 Hook 的 `this`；清槽失败时回退原生 start，并从表移除旧投影。只完成静态修正，待新 APK 构建与真机验证。
