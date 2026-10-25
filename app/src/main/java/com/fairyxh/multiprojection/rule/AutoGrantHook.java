@@ -215,6 +215,14 @@ public final class AutoGrantHook {
                         try {
                             result = chain.proceed();
                             logI("projection.start OK: pkg=" + pkgOfProjection(chain.getThisObject()));
+                            try {
+                                if (!prepareBackgroundTask(chain.getThisObject())) {
+                                    chain.getThisObject().getClass().getDeclaredMethod("stop")
+                                            .invoke(chain.getThisObject());
+                                }
+                            } catch (Throwable prepError) {
+                                logW("prepare capture task failed: " + prepError);
+                            }
                         } catch (Throwable t) {
                             logW("projection.start EX: pkg=" + pkgOfProjection(chain.getThisObject()) + " #" + t);
                             throw t;
@@ -271,18 +279,13 @@ public final class AutoGrantHook {
                             Boolean visible = task == null ? null : taskVisible(task);
                             logI("capture task visibility: pkg=" + pkg + " taskId="
                                     + (task == null ? -1 : taskId(task)) + " visible=" + visible);
-                            if (Boolean.FALSE.equals(visible)) {
+                            if (Boolean.FALSE.equals(visible) && !sRaisedTasks.containsKey(thiz)) {
                                 if (CaptureSettings.readForSystem() == CaptureSettings.CANCEL_CAPTURE) {
                                     logI("cancelled invisible capture task: pkg=" + pkg);
                                     thiz.getClass().getDeclaredMethod("stop").invoke(thiz);
                                     showToast(ctx, "目标应用在后台，本次单应用截图已取消");
                                 } else {
-                                    int id = taskId(task);
-                                    if (id >= 0 && moveTaskToFront(id)) {
-                                        sRaisedTasks.put(thiz, id);
-                                        logI("raised invisible capture task: pkg=" + pkg
-                                                + " taskId=" + id);
-                                    }
+                                    logW("task still invisible after consent preparation: pkg=" + pkg);
                                 }
                             }
                         }
@@ -322,7 +325,7 @@ public final class AutoGrantHook {
             setCrs.setAccessible(true);
             sApi.hook(setCrs)
                     .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                    .intercept(chain -> interceptConsentSession(chain, "reviewed"));
+                    .intercept(chain -> interceptConsentSession(chain, "session"));
             logI("consent-preserve hook installed (setContentRecordingSession): " + setCrs);
         }
         Method dispatchSessionSet = null;
@@ -388,6 +391,11 @@ public final class AutoGrantHook {
                     + " ours=" + (ours != null) + " incoming="
                     + describeSession(args == null || args.length == 0 ? null : args[0]));
             if (ours != null && args != null && args.length > 0 && args[0] != ours) {
+                if (!prepareBackgroundTask(proj)) {
+                    try { proj.getClass().getDeclaredMethod("stop").invoke(proj); }
+                    catch (Throwable t) { logW("stop rejected capture failed: " + t); }
+                    return "session".equals(tag) ? false : null;
+                }
                 Object incoming = args[0];
                 if (incoming != null) {
                     int displayId = (Integer) incoming.getClass().getMethod("getVirtualDisplayId").invoke(incoming);
@@ -408,6 +416,32 @@ public final class AutoGrantHook {
             logW("consent intercept " + tag + " failed: " + t);
             throw t;
         }
+    }
+
+    /** 先把后台任务置前，再让 WMS 建立录制源；VD 创建回调已经太晚。 */
+    private static boolean prepareBackgroundTask(Object projection) throws Throwable {
+        if (projection == null || sRaisedTasks.containsKey(projection)) return true;
+        android.content.Context ctx = sResolvedContext != null ? sResolvedContext : sContext;
+        String pkg = pkgOfProjection(projection);
+        RulesConfig.Rule rule = ctx == null ? null : RuleStore.findRule(ctx, pkg);
+        if (rule == null || rule.mode != RulesConfig.MODE_SINGLE_SELF) return true;
+        Object task = findTask(pkg, false);
+        Boolean visible = task == null ? null : taskVisible(task);
+        logI("prepare capture task: pkg=" + pkg + " taskId="
+                + (task == null ? -1 : taskId(task)) + " visible=" + visible);
+        if (!Boolean.FALSE.equals(visible)) return true;
+        if (CaptureSettings.readForSystem() == CaptureSettings.CANCEL_CAPTURE) {
+            showToast(ctx, "目标应用在后台，本次单应用截图已取消");
+            return false;
+        }
+        int id = taskId(task);
+        if (id < 0 || !moveTaskToFront(id)) {
+            showToast(ctx, "无法切回目标应用，本次单应用截图已取消");
+            return false;
+        }
+        sRaisedTasks.put(projection, id);
+        logI("raised task before recording session: pkg=" + pkg + " taskId=" + id);
+        return true;
     }
 
     /** consent 最终化后强制写回 task 会话，防止 ColorOS 方法内部再覆盖成整屏。 */
