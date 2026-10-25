@@ -41,12 +41,14 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class ProjectionSelfTestActivity extends Activity {
     public static final String ACTION_RUN = "com.fairyxh.multiprojection.action.RUN_SELF_TEST";
     public static final String EXTRA_CASE = "case";
+    public static final String EXTRA_HOLD_MS = "holdMs";
     public static final String CASE_FULL = "full";
     public static final String CASE_CHOICE = "choice";
     public static final String CASE_FIXED_CHOICE = "fixed_choice";
     private static final int REQUEST_CAPTURE = 41;
     private String currentCase;
     private long requestTime;
+    private long holdMs;
     private TextView status;
 
     @Override
@@ -61,6 +63,10 @@ public final class ProjectionSelfTestActivity extends Activity {
         addButton(layout, "整屏请求", CASE_FULL);
         addButton(layout, "用户选择范围", CASE_CHOICE);
         addButton(layout, "固定整屏请求下选择单应用", CASE_FIXED_CHOICE);
+        Button hold = new Button(this);
+        hold.setText("整屏持续录制 15 秒");
+        hold.setOnClickListener(v -> runCase(CASE_FULL, 15000));
+        layout.addView(hold);
         Button refresh = new Button(this);
         refresh.setText("查看报告");
         refresh.setOnClickListener(v -> showReport());
@@ -80,7 +86,7 @@ public final class ProjectionSelfTestActivity extends Activity {
     private void runIntent(Intent intent) {
         String requested = intent.getStringExtra(EXTRA_CASE);
         if (ACTION_RUN.equals(intent.getAction()) && requested != null)
-            status.post(() -> runCase(requested));
+            status.post(() -> runCase(requested, intent.getLongExtra(EXTRA_HOLD_MS, 0)));
     }
 
     private void addButton(LinearLayout parent, String label, String caseName) {
@@ -91,9 +97,14 @@ public final class ProjectionSelfTestActivity extends Activity {
     }
 
     private void runCase(String caseName) {
+        runCase(caseName, 0);
+    }
+
+    private void runCase(String caseName, long requestedHoldMs) {
         if (!CASE_FULL.equals(caseName) && !CASE_CHOICE.equals(caseName)
                 && !CASE_FIXED_CHOICE.equals(caseName)) return;
         currentCase = caseName;
+        holdMs = Math.min(30000, Math.max(0, requestedHoldMs));
         Log.i("MPFw-SelfTest", "request case=" + caseName + " package=" + getPackageName());
         requestTime = SystemClock.elapsedRealtime();
         MediaProjectionManager manager = (MediaProjectionManager) getSystemService(MEDIA_PROJECTION_SERVICE);
@@ -131,6 +142,7 @@ public final class ProjectionSelfTestActivity extends Activity {
             service.putExtra("resultCode", resultCode);
             service.putExtra("resultData", data);
             service.putExtra("requestElapsedMs", SystemClock.elapsedRealtime() - requestTime);
+            service.putExtra(EXTRA_HOLD_MS, holdMs);
             service.putExtra("width", metrics.widthPixels);
             service.putExtra("height", metrics.heightPixels);
             service.putExtra("density", metrics.densityDpi);
@@ -182,6 +194,8 @@ public final class ProjectionSelfTestActivity extends Activity {
         private JSONObject report;
         private long started;
         private int frames;
+        private long holdMs;
+        private boolean visibleFrame;
 
         @Override
         public IBinder onBind(Intent intent) { return null; }
@@ -198,6 +212,8 @@ public final class ProjectionSelfTestActivity extends Activity {
             Log.i("MPFw-SelfTest", "capture service start package=" + getPackageName());
             report = base(intent.getStringExtra(EXTRA_CASE));
             put(report, "requestElapsedMs", intent.getLongExtra("requestElapsedMs", -1));
+            holdMs = intent.getLongExtra(EXTRA_HOLD_MS, 0);
+            put(report, "holdMs", holdMs);
             started = SystemClock.elapsedRealtime();
             try {
                 NotificationManager notifications = getSystemService(NotificationManager.class);
@@ -231,7 +247,8 @@ public final class ProjectionSelfTestActivity extends Activity {
                         DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, reader.getSurface(), null, handler);
                 put(report, "virtualDisplayId", display.getDisplay().getDisplayId());
                 put(report, "virtualDisplayCreated", true);
-                handler.postDelayed(() -> finish("frame_timeout"), 10000);
+                handler.postDelayed(() -> finish(visibleFrame ? "frame_received" : "frame_timeout"),
+                        holdMs > 0 ? holdMs : 10000);
             } catch (Throwable t) {
                 put(report, "error", t.getClass().getName() + ": " + t.getMessage());
                 finish("exception");
@@ -265,7 +282,10 @@ public final class ProjectionSelfTestActivity extends Activity {
                 put(report, "nonBlackSamples", nonBlack);
                 put(report, "totalSamples", samples);
                 put(report, "frameElapsedMs", SystemClock.elapsedRealtime() - started);
-                if (nonBlack > 0) handler.post(() -> finish("frame_received"));
+                if (nonBlack > 0) {
+                    visibleFrame = true;
+                    if (holdMs == 0) handler.post(() -> finish("frame_received"));
+                }
             } catch (Throwable t) {
                 put(report, "frameError", t.toString());
                 handler.post(() -> finish("frame_exception"));
