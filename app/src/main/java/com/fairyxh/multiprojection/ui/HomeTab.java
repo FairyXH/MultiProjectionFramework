@@ -122,8 +122,8 @@ public final class HomeTab {
 
     /**
      * 设置卡：隐藏/恢复桌面图标。
-     * 通过 PackageManager.setComponentEnabledSetting 禁用 LauncherActivity
-     * 的 COMPONENT_ENABLED_STATE_DISABLED，桌面图标即消失；再次点击恢复。
+     * 桌面图标承载在 {@code LauncherAlias}（activity-alias）上，禁用它只隐藏桌面图标；
+     * 主 Activity {@code LauncherActivity} 保持可用，仍可从 LSPosed 管理器/其他入口打开。
      */
     private static LinearLayout buildSettingsCard(Context c) {
         LinearLayout card = iOSStyle.card(c);
@@ -151,7 +151,7 @@ public final class HomeTab {
         hideRow.setOnClickListener(v -> {
             PackageManager pm = c.getPackageManager();
             ComponentName cn = new ComponentName(c.getPackageName(),
-                    "com.fairyxh.multiprojection.ui.LauncherActivity");
+                    "com.fairyxh.multiprojection.ui.LauncherAlias");
             int state = pm.getComponentEnabledSetting(cn);
             int newState = state == PackageManager.COMPONENT_ENABLED_STATE_DISABLED
                     ? PackageManager.COMPONENT_ENABLED_STATE_ENABLED
@@ -164,7 +164,7 @@ public final class HomeTab {
 
         // 隐藏后恢复提示
         TextView tip = iOSStyle.cellDetail(c,
-                "隐藏后需通过模块管理器或重新安装 App 找回入口，恢复图标同样在此页面。");
+                "隐藏后仍可从 LSPosed 管理器打开模块界面；恢复图标同样在此页面。");
         tip.setPadding(0, iOSStyle.dp(c, 6), 0, iOSStyle.dp(c, 12));
         iOSStyle.addCell(card, tip, true);
         return card;
@@ -174,7 +174,7 @@ public final class HomeTab {
         try {
             PackageManager pm = c.getPackageManager();
             ComponentName cn = new ComponentName(c.getPackageName(),
-                    "com.fairyxh.multiprojection.ui.LauncherActivity");
+                    "com.fairyxh.multiprojection.ui.LauncherAlias");
             int state = pm.getComponentEnabledSetting(cn);
             if (state == PackageManager.COMPONENT_ENABLED_STATE_DISABLED) {
                 status.setText("已隐藏 · 点击恢复");
