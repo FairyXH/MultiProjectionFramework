@@ -51,9 +51,20 @@ public final class AutoGrantHook {
     /** 已注入 task 会话的投影（弱引用），consent 最终化时据此保留单应用范围。 */
     private static final java.util.Map<Object, Object> sInjectedTaskSessions =
             java.util.Collections.synchronizedMap(new java.util.WeakHashMap<Object, Object>());
-    /** 后台自身任务临时置前的投影；停止时仅在任务仍位于前台时返回桌面。 */
-    private static final java.util.Map<Object, Integer> sRaisedTasks =
-            java.util.Collections.synchronizedMap(new java.util.WeakHashMap<Object, Integer>());
+    /** 后台自身任务临时置前的投影与原前台任务。 */
+    private static final java.util.Map<Object, ReturnTarget> sRaisedTasks =
+            java.util.Collections.synchronizedMap(new java.util.WeakHashMap<Object, ReturnTarget>());
+    private static final class ReturnTarget {
+        final int captureTaskId;
+        final int previousTaskId;
+        final boolean previousIsHome;
+
+        ReturnTarget(int captureTaskId, int previousTaskId, boolean previousIsHome) {
+            this.captureTaskId = captureTaskId;
+            this.previousTaskId = previousTaskId;
+            this.previousIsHome = previousIsHome;
+        }
+    }
     /** 最近一次自动授权的投影（串行使用，consent 晚到回调时定位用）。 */
     private static volatile Object sLastAutoGrantProjection;
 
@@ -253,8 +264,8 @@ public final class AutoGrantHook {
                             logI("projection.stop: pkg=" + pkgOfProjection(thiz) + " (state read fail: " + t + ")");
                         }
                         Object result = chain.proceed();
-                        Integer raisedTaskId = sRaisedTasks.remove(thiz);
-                        if (raisedTaskId != null) restoreHomeIfTaskStillFront(raisedTaskId);
+                        ReturnTarget returnTarget = sRaisedTasks.remove(thiz);
+                        if (returnTarget != null) restoreOriginalTaskIfCaptureStillFront(returnTarget);
                         return result;
                     });
         } catch (Throwable t) {
@@ -441,6 +452,7 @@ public final class AutoGrantHook {
             return false;
         }
         int id = taskId(task);
+        ReturnTarget returnTarget = findReturnTarget(pkg, id);
         if (id < 0 || !moveTaskToFront(id)) {
             showToast(ctx, "无法切回目标应用，本次单应用截图已取消");
             return false;
@@ -450,8 +462,9 @@ public final class AutoGrantHook {
             showToast(ctx, "目标应用未及时显示，本次单应用截图已取消");
             return false;
         }
-        sRaisedTasks.put(projection, id);
-        logI("raised task before recording session: pkg=" + pkg + " taskId=" + id);
+        sRaisedTasks.put(projection, returnTarget);
+        logI("raised task before recording session: pkg=" + pkg + " taskId=" + id
+                + " previousTaskId=" + returnTarget.previousTaskId);
         return true;
     }
 
@@ -1013,26 +1026,71 @@ public final class AutoGrantHook {
         return false;
     }
 
-    private static void restoreHomeIfTaskStillFront(int raisedTaskId) {
+    private static ReturnTarget findReturnTarget(String capturePkg, int captureTaskId) {
+        try {
+            Object atms = getActivityTaskService();
+            Method getTasks = findGetTasksMethod(atms == null ? null : atms.getClass());
+            if (getTasks != null) {
+                List<?> tasks = (List<?>) getTasks.invoke(atms, 10, false, false, -1);
+                if (tasks != null) {
+                    for (Object task : tasks) {
+                        int id = taskId(task);
+                        if (id < 0 || id == captureTaskId) continue;
+                        Object top = topActivity(task);
+                        Object base = baseActivity(task);
+                        String pkg = topActivityPackage(top != null ? top : base);
+                        if (pkg == null || pkg.equals(capturePkg)
+                                || "com.android.systemui".equals(pkg)) continue;
+                        boolean home = false;
+                        try {
+                            Object baseIntent = readTaskField(task, "baseIntent", "getBaseIntent");
+                            home = baseIntent instanceof android.content.Intent
+                                    && ((android.content.Intent) baseIntent).hasCategory(
+                                            android.content.Intent.CATEGORY_HOME);
+                        } catch (Throwable ignored) { }
+                        logI("record previous task: pkg=" + pkg + " taskId=" + id + " home=" + home);
+                        return new ReturnTarget(captureTaskId, id, home);
+                    }
+                }
+            }
+        } catch (Throwable t) {
+            logW("find previous task failed: " + t);
+        }
+        return new ReturnTarget(captureTaskId, -1, false);
+    }
+
+    private static void restoreOriginalTaskIfCaptureStillFront(ReturnTarget target) {
         android.content.Context ctx = sResolvedContext != null ? sResolvedContext : sContext;
-        if (ctx == null) return;
+        if (ctx == null || target.previousTaskId < 0) return;
         new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
             try {
                 Object atms = getActivityTaskService();
                 Method getTasks = findGetTasksMethod(atms == null ? null : atms.getClass());
                 if (getTasks == null) return;
-                List<?> visible = (List<?>) getTasks.invoke(atms, 1, true, false, -1);
-                if (visible == null || visible.isEmpty() || taskId(visible.get(0)) != raisedTaskId) {
-                    logI("skip home restore: capture task no longer front, taskId=" + raisedTaskId);
+                List<?> tasks = (List<?>) getTasks.invoke(atms, 10, false, false, -1);
+                if (tasks == null || tasks.isEmpty() || taskId(tasks.get(0)) != target.captureTaskId) {
+                    logI("skip task restore: capture task no longer front, taskId=" + target.captureTaskId);
                     return;
                 }
-                android.content.Intent home = new android.content.Intent(android.content.Intent.ACTION_MAIN);
-                home.addCategory(android.content.Intent.CATEGORY_HOME);
-                home.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
-                ctx.startActivity(home);
-                logI("restored home after background capture: taskId=" + raisedTaskId);
+                boolean previousExists = false;
+                for (Object task : tasks) {
+                    if (taskId(task) == target.previousTaskId) {
+                        previousExists = true;
+                        break;
+                    }
+                }
+                if (!previousExists) return;
+                if (target.previousIsHome) {
+                    android.content.Intent home = new android.content.Intent(android.content.Intent.ACTION_MAIN);
+                    home.addCategory(android.content.Intent.CATEGORY_HOME);
+                    home.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+                    ctx.startActivity(home);
+                } else if (!moveTaskToFront(target.previousTaskId)) {
+                    return;
+                }
+                logI("restored original task after capture: taskId=" + target.previousTaskId);
             } catch (Throwable t) {
-                logW("restore home failed: taskId=" + raisedTaskId + " #" + t);
+                logW("restore original task failed: taskId=" + target.previousTaskId + " #" + t);
             }
         });
     }
