@@ -1,5 +1,17 @@
 # NEXT_AGENT.md — Agent 接力文档
 
+## [2026-10-25 11:31] 重启验证通过：停止连带修复生效 + 单客户端回归全过
+
+- **重启后 LSPosed 日志确认 5 hook 全部安装**：`MultiSessionHook installed (5 core hooks)`、`AutoGrantHook installed`、`[Diag] server diagnostics installed`、SystemUI `RangeChoiceHook installed`。
+- **并行实测（A=模块 App full holdMs=30000，B=probe.a full）修复生效**：
+  - `11:28:14.540 multi: A started (table=1)` → `11:28:31.638 evict-pre: A moved to multi table` → `11:28:31.642 multi: B started (table=2)`。
+  - **B 停止时**：`11:28:31.711 CallbackDelegate.dispatchStop filtered: pkg=com.fairyxh.mpfw.probe.a clientOnly=true watchers=5 table=2` → `stopProjectionLocked current: B stopped (table=1)` —— **只通知 B，A 不受影响**。
+  - **A 完整录满 30 秒**：`durationMs=30060、verdict=capture_pass、frames=117`（上一轮修复前是 16989ms/stopped）；A 到期后 `11:28:44.614 dispatchStop filtered: pkg=multiprojection clientOnly=true table=0` → `stopProjectionLocked multi: A stopped`。**停止隔离达成：互不连累、互不误伤。**
+- **单客户端回归（`run-device-self-test.ps1`，pwsh）四场景全过**：full=capture_pass（本次首跑即过，未再偶发 timeout）、choice=capture_pass（optionSelectable=true）、fixed_choice=capture_pass（optionSelectable=true）、full/cancel=cancelled。
+- **当前整体状态**：多会话（平移出槽+dispatchStop 过滤）✅、固定整屏单应用解锁 ✅、普通单应用 ✅、整屏 ✅、取消 ✅、停止隔离 ✅。**仍未验证**：`scopeVerified=false` 的真实画面范围/不可检测性证据（公共 API 帧采样无法证明录制范围）；更多异常/重复授权/轮换自动化场景；正式测试报告整理。
+- 报告/证据：`artifacts/device-tests/device-report-20261025-1130.json`（四场景）、`self-test-20261025-112959.json`（脚本汇总）；并行证据在 LSPosed 日志 `modules_2026-10-25T10:56:49.18676.log`。
+- 提交：`02173a0`（脚本 UTF-8）、`e7e954b`（并行 bug 记录）、`f6b2ded`（dispatchStop 过滤修复）。本记录待提交。
+
 ## [2026-10-25 10:56] 修复停止连带：新增 CallbackDelegate.dispatchStop 过滤 Hook（待重启验证）
 
 - **根因已通过反编译锁定**：`MediaProjectionManagerService$CallbackDelegate.dispatchStop(projection)` 遍历 `mClientCallbacks.values()` **全量分发 stop 通知**（AOSP 单槽假设，日志证据 `MediaProjection(346) Dispatch stop` + `MediaProjection(32337) Dispatch stop` 在同一 10:39:52.017）。多会话下 stop B 会误 stop 表内 A（前一轮并行实测 A verdict=stopped/103帧/16.9s）。
