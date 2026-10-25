@@ -29,8 +29,9 @@ import io.github.libxposed.api.XposedInterface;
  *
  * <p><b>行为边界</b>：本 Hook 只对“规则内 App”生效——规则命中才返回 true（免弹窗）、才补
  * AppOps 授权、才注入录制会话；规则外 App 完全走原生弹窗流程，不做任何自动授权/注入。
- * 规则由模块 App 配置页写入（App 私有 + external files + /data/misc/mpfw 三处），
- * RuleStore 每次实时读取，配置变更无需重启即生效。</p>
+ * 规则由模块 App 配置页写入 App 私有目录，保存/启动时经 su(root) 同步到
+ * /data/misc/mpfw/rules.json（system_server 直读，实时生效，无需重启），
+ * RuleStore 每次实时读取；副本缺失时回退 ContentProvider。</p>
  *
  * <p>安全设计：任何异常都 PROTECTIVE 放行原逻辑（返回原始结果 → 走正常弹窗/原生路径）。</p>
  */

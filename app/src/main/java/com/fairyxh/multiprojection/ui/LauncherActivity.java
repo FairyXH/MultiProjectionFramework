@@ -55,6 +55,11 @@ public final class LauncherActivity extends Activity {
 
         setContentView(root);
         selectTab(0);
+
+        // 后台自愈同步：把旧版本/上次 su 失败未同步的规则补写到 /data/misc/mpfw
+        // （ensureSynced 内部先比对内容，无差异时零开销）。
+        new Thread(() -> com.fairyxh.multiprojection.rule.RulesConfig.ensureSynced(this),
+                "MPFw-RuleSync").start();
     }
 
     private void applyIosChrome() {

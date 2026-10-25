@@ -3,6 +3,7 @@ package com.fairyxh.multiprojection.rule;
 import android.content.ContentResolver;
 import android.content.Context;
 import android.database.Cursor;
+import android.util.Log;
 
 /**
  * ContentProvider 读取辅助（RuleStore 的兜底路径）。
@@ -26,6 +27,9 @@ public final class RuleProviderHelper {
             }
             return null;
         } catch (Throwable t) {
+            // system_server 进程内 Provider 查询曾实测失败（真机 rule=false），
+            // 保留异常日志便于重启后定位根因。
+            Log.w("MPFw-Rules", "provider fallback failed: " + t);
             return null;
         }
     }

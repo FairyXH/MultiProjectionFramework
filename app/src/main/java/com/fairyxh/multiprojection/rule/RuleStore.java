@@ -1,6 +1,7 @@
 package com.fairyxh.multiprojection.rule;
 
 import android.content.Context;
+import android.util.Log;
 
 import java.io.File;
 import java.io.FileInputStream;
@@ -12,33 +13,54 @@ import java.util.List;
  * 自动授权规则读取（system_server 侧使用）。
  *
  * <p><b>主路径（推荐）</b>：直读 {@code /data/misc/mpfw/rules.json}。
- * 该文件由模块 App 配置页保存时经 su(root) 同步写入（目录 755 + 文件 644），
- * system_server（uid=1000）已验证可读。此路径<b>不依赖模块 App 进程存活</b>，
- * 重启后立即可用。</p>
+ * 该文件由模块 App 保存时经 su(root) 同步写入（目录 755 + 文件 644），
+ * system_server（uid=1000）已验证可读（SELinux 上下文 system_data_file）。此路径
+ * <b>不依赖模块 App 进程存活</b>，重启后立即可用。</p>
  *
  * <p><b>兜底路径</b>：ContentProvider（content://com.fairyxh.multiprojection.rule/rules），
- * 仅当 /data/misc 副本缺失时使用；需模块 App 进程存活。</p>
+ * 仅当 /data/misc 副本缺失时使用；查询会拉起模块 App 进程。</p>
+ *
+ * <p><b>不要用 external files 路径</b>（/sdcard/Android/data/.../files/rules.json）：
+ * Android 11+ FUSE 限制非属主 UID 访问 Android/data 子树，实测 uid=1000(system) 读取
+ * 该目录返回 Permission denied，system_server 永远读不到 external 副本。</p>
  */
 public final class RuleStore {
     /** system_server 可读的全局规则文件（root 写入，system 读取）。 */
     public static final String SYSTEM_RULES_PATH = "/data/misc/mpfw/rules.json";
-    /** App external files 副本（模块 App 保存时自动写入，system_server 可直读，无需 su/进程存活）。 */
-    public static final String EXTERNAL_RULES_PATH =
-            "/sdcard/Android/data/com.fairyxh.multiprojection/files/rules.json";
+    private static final String TAG = "MPFw-Rules";
+    /** 成功来源只记一次，避免每次 hasProjectionPermission 刷日志。 */
+    private static volatile boolean sLoadedLogged;
+    private static volatile long sLastEmptyLogTs;
 
     /** 读取规则列表；主路径失败则回退 Provider；全部失败返回空列表（不影响系统行为）。 */
     public static List<RulesConfig.Rule> loadRules(Context context) {
-        String json = readRulesFile(EXTERNAL_RULES_PATH);
-        if (json == null || json.isEmpty() || "null".equals(json)) {
-            json = readRulesFile(SYSTEM_RULES_PATH);
-        }
+        String json = readRulesFile(SYSTEM_RULES_PATH);
+        String source = "file:" + SYSTEM_RULES_PATH;
         if (json == null || json.isEmpty() || "null".equals(json)) {
             json = RuleProviderHelper.loadRulesJson(context);
+            source = "provider";
         }
         if (json == null || json.isEmpty() || "null".equals(json)) {
+            logEmptyOnce();
             return new ArrayList<>(0);
         }
-        return RulesConfig.parse(json);
+        List<RulesConfig.Rule> rules = RulesConfig.parse(json);
+        if (!rules.isEmpty()) {
+            if (!sLoadedLogged) {
+                sLoadedLogged = true;
+                Log.i(TAG, "rules loaded from " + source + " (" + rules.size() + ")");
+            }
+        } else {
+            logEmptyOnce();
+        }
+        return rules;
+    }
+
+    private static void logEmptyOnce() {
+        long now = System.currentTimeMillis();
+        if (now - sLastEmptyLogTs < 30000L) return;
+        sLastEmptyLogTs = now;
+        Log.i(TAG, "no rules available (system file missing, provider empty/unavailable)");
     }
 
     /** 命中规则则返回对应规则，否则 null。 */

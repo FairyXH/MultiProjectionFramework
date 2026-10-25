@@ -2,6 +2,7 @@ package com.fairyxh.multiprojection.rule;
 
 import android.content.ContentProvider;
 import android.content.ContentValues;
+import android.content.Context;
 import android.database.Cursor;
 import android.database.MatrixCursor;
 import android.net.Uri;
@@ -31,6 +32,13 @@ public final class RuleProvider extends ContentProvider {
 
     @Override
     public boolean onCreate() {
+        // 被 system_server 查询时顺带自愈同步（后台线程），保证 /data/misc 直读路径可用
+        final Context ctx = getContext();
+        if (ctx != null) {
+            Thread t = new Thread(() -> RulesConfig.ensureSynced(ctx), "MPFw-RuleSync");
+            t.setDaemon(true);
+            t.start();
+        }
         return true;
     }
 

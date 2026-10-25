@@ -22,9 +22,9 @@ import java.util.List;
  * <p>模式：{@link #MODE_FULL_SCREEN} 整屏 / {@link #MODE_SINGLE_SELF} 单应用-自身 /
  * {@link #MODE_SINGLE_TARGET} 单应用-自定义目标包名。</p>
  *
- * <p>文件存放在模块 App 的 files 目录（文件名为 {@code rules.json}）；保存时同时写入
- * App external files 副本（system_server uid=1000 可直读）与 /data/misc/mpfw（su best-effort），
- * 保证 system_server 侧规则实时生效。读写全部使用 UTF-8；解析失败时返回空列表。</p>
+ * <p>文件存放在模块 App 的 files 目录（文件名为 {@code rules.json}）；保存时同步写入
+ * /data/misc/mpfw（su best-effort），system_server 直读该副本实时生效；副本缺失时经
+ * ContentProvider 兜底。读写全部使用 UTF-8；解析失败时返回空列表。</p>
  */
 public final class RulesConfig {
     /** 整屏录制。 */
@@ -175,8 +175,8 @@ public final class RulesConfig {
      * 将规则 JSON 同步到 system_server 可读的全局路径（root 写入）。
      *
      * <p>模块 App 自身无权限写 /data/misc/mpfw/，必须经 su(root) 执行。
-     * 若设备未授权 App 的 su 调用，此同步静默失败（规则仍保存在 App 私有目录与
-     * external files 副本，system_server 可直读 external files，实时生效）。</p>
+     * 若设备未授权 App 的 su 调用，此同步静默失败（规则仍保存在 App 私有目录，
+     * 经 ContentProvider 兜底读取，查询会拉起 App 进程）。</p>
      */
     public static void syncToSystemPath(String rulesJson) {
         try {
@@ -196,13 +196,26 @@ public final class RulesConfig {
         }
     }
 
-    /** 写 App external files 副本（无需特权，system_server uid=1000 可直读，保证配置实时生效）。 */
-    public static void saveExternal(Context ctx, List<Rule> rules) {
+    /**
+     * 自愈同步：把 App 私有目录的规则补写到 /data/misc/mpfw（su best-effort）。
+     *
+     * <p>规则若在旧版本（未做 system 同步）时保存，或上次 su 同步失败，副本会缺失；
+     * App 启动 / Provider 被查询时调用本方法，仅当 /data/misc 副本缺失或内容不一致时
+     * 才执行同步，保证 system_server 直读路径尽量可用。必须在后台线程调用。</p>
+     */
+    public static void ensureSynced(Context ctx) {
         try {
-            File dir = ctx == null ? null : ctx.getExternalFilesDir(null);
-            if (dir != null) save(dir, rules);
+            if (ctx == null) return;
+            List<Rule> rules = load(ctx.getFilesDir());
+            if (rules.isEmpty()) return;
+            String json = toJson(rules);
+            String existing = RuleStore.readRulesFile(RuleStore.SYSTEM_RULES_PATH);
+            if (json.equals(existing)) return;
+            syncToSystemPath(json);
+            Log.i(TAG, "ensureSynced: pushed " + rules.size() + " rules to "
+                    + RuleStore.SYSTEM_RULES_PATH);
         } catch (Throwable t) {
-            Log.w(TAG, "saveExternal failed: " + t);
+            Log.w(TAG, "ensureSynced failed: " + t);
         }
     }
 

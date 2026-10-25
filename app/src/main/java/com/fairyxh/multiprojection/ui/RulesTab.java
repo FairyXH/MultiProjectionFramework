@@ -45,8 +45,8 @@ public final class RulesTab {
         root.addView(iOSStyle.sectionTitle(ctx, "自动授权规则"));
         LinearLayout hintCard = iOSStyle.card(ctx);
         TextView hint = iOSStyle.cellDetail(ctx,
-                "规则内 App 发起录屏 / 投屏时自动授权、不弹窗。\n"
-                        + "保存后需重启设备（system_server）生效。");
+                        "规则内 App 发起录屏 / 投屏时自动授权、不弹窗。\n"
+                                + "保存后立即生效（system_server 实时读取规则文件）。");
         hint.setLineSpacing(0, 1.2f);
         int padV = iOSStyle.dp(ctx, 10);
         hint.setPadding(0, padV, 0, padV);
@@ -205,11 +205,10 @@ public final class RulesTab {
     }
 
     private void persistRules(List<RulesConfig.Rule> rules) {
-            if (RulesConfig.save(ctx.getFilesDir(), rules)) {
-                RulesConfig.saveExternal(ctx, rules);
-                RulesConfig.syncToSystemPath(RulesConfig.toJson(rules));
-            }
+        if (RulesConfig.save(ctx.getFilesDir(), rules)) {
+            RulesConfig.syncToSystemPath(RulesConfig.toJson(rules));
         }
+    }
 
     /** iOS 风格蓝色大按钮（圆角 12dp 实心）。 */
     private static TextView bigBlueButton(Context c, String text) {

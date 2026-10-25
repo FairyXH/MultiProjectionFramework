@@ -551,3 +551,42 @@ export GRADLE_USER_HOME=/opt/gradle-home
 - alias 关闭状态下：MODULE_SETTINGS 查询恒返回 LauncherActivity；am start 实际拉起
   topResumedActivity=com.fairyxh.multiprojection/.ui.LauncherActivity。
 - 管理器“启动”按钮逻辑 = getSettingsIntent 非空，等价于上述 MODULE_SETTINGS 查询命中。
+
+## [2026-10-25] 修复：自动授权规则不生效（hook 读不到规则）
+
+### 用户反馈
+规则已配置（搜索酱 com.zmzx.college.search 等 3 条），但自动授权没生效，录屏仍弹窗。
+
+### 证据链（真机 PKG110 / LSPosed 2.2.1 / KernelSU 4.2.1）
+- 私有规则存在：/data/data/com.fairyxh.multiprojection/files/rules.json（2026-10-21 保存），
+  但 external files 与 /data/misc/mpfw 均无副本。
+- modules log：`hasProjectionPermission check: pkg=com.zmzx.college.search ctx=true rule=false`
+  → hook 每次都在实时读规则，只是三条读取路径全落空。
+- KernelSU allowlist（strings /data/adb/ksu/.allowlist）**没有 com.fairyxh.multiprojection**
+  → App 内 `syncToSystemPath` 的 su 一直失败，/data/misc 从未被 App 写入。
+- 实测路径可用性：
+  - `/data/misc/mpfw/rules.json`（root 写 dir755+file644，SELinux system_data_file）：uid1000 可读 ✅
+  - `/sdcard/Android/data/<pkg>/files/`（FUSE Android/data 限制）：uid1000 Permission denied ❌
+  - `/sdcard/Android/media/<pkg>/`：uid1000 Permission denied ❌
+  - ContentProvider：shell/`su 1000 content query` 可查 ✅，但 **system_server hook 进程内查询失败**
+    （2026-10-25 15:47 复现：私有规则含模块、App 进程自己请求投影，仍 rule=false；异常被静默吞掉）❌
+
+### 修复（app/src/.../rule/RuleStore.java 等）
+- RuleStore 主路径 = `/data/misc/mpfw/rules.json`（system_server 直读，实时生效）；
+  删除已证明对 uid1000 不可读的 external files 读取路径。
+- RulesConfig.ensureSynced(ctx)：App 启动 / Provider 被查询时把私有规则补同步到 /data/misc
+  （先比对内容，仅缺失/不一致才 su 写入；无 root 时静默失败，Provider 兜底）。
+- RulesTab 提示改为“保存后立即生效”，不再要求重启。
+- Provider 兜底保留并加 `provider fallback failed` 异常日志（等待重启后定位真因）。
+
+### 验证
+- root 种入用户 3 条规则到 /data/misc/mpfw/rules.json 后，**无需重启**即恢复自动授权：
+  15:40 用模块自身自测（规则临时含模块）→ `auto-grant hit` + `granted PROJECT_MEDIA AppOps`
+  + self-test report `requestElapsedMs=70 / virtualDisplayCreated=true / verdict=capture_pass`。
+- 已恢复设备规则为原始 3 条（私有 + /data/misc 一致），模块自身规则已移除。
+
+### ⏳ 待办
+1. 重启手机加载新 hook 代码（当前 system_server 还跑 14:32 加载的旧构建）。
+2. 重启后读 `provider fallback failed` 异常，决定是否修复 system_server 内 Provider 查询。
+3. 若要让“改规则→自动同步”免维护：给 com.fairyxh.multiprojection 授 KernelSU root
+   （或修好 Provider），否则每次改规则后需 root 手动重种 /data/misc。
