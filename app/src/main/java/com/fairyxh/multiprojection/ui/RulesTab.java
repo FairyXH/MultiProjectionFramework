@@ -11,6 +11,7 @@ import android.view.ViewGroup;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import com.fairyxh.multiprojection.rule.RulesConfig;
 
@@ -79,7 +80,7 @@ public final class RulesTab {
     private void refreshList() {
             if (listContainer == null) return;
             listContainer.removeAllViews();
-            List<RulesConfig.Rule> rules = RulesConfig.loadForApp(ctx);
+        List<RulesConfig.Rule> rules = RulesConfig.loadForApp(ctx);
         if (rules.isEmpty()) {
             TextView empty = new TextView(ctx);
             empty.setText("暂无规则\n（不配置规则时，本模块不影响任何 App）");
@@ -115,25 +116,47 @@ public final class RulesTab {
         TextView mode = iOSStyle.cellDetail(ctx, describe(rule));
         mode.setPadding(0, iOSStyle.dp(ctx, 3), 0, 0);
         header.addView(mode);
+        header.setOnClickListener(v -> showRuleDialog(rule));
         iOSStyle.addCell(card, header, false);
 
+        LinearLayout actions = new LinearLayout(ctx);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        TextView edit = action("编辑", iOSStyle.ACCENT);
+        edit.setOnClickListener(v -> showRuleDialog(rule));
+        actions.addView(edit, new LinearLayout.LayoutParams(0, iOSStyle.dp(ctx, 44), 1f));
         TextView del = new TextView(ctx);
         del.setText("删除");
         del.setTextColor(iOSStyle.DANGER);
         del.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
         del.setGravity(Gravity.CENTER);
         del.setPadding(0, iOSStyle.dp(ctx, 12), 0, iOSStyle.dp(ctx, 12));
-        del.setOnClickListener(v -> {
-                    List<RulesConfig.Rule> all = RulesConfig.loadForApp(ctx);
-            List<RulesConfig.Rule> next = new ArrayList<>(all);
-            // 按内容相等（equals）定位要删除的规则；同一规则（同 appPkg+mode+target）
-            // 重复出现时只删第一处，语义上等价于“删掉这条”。
-            next.remove(rule);
-            persistRules(next);
-            refreshList();
-        });
-        iOSStyle.addCell(card, del, true);
+        del.setOnClickListener(v -> confirmDelete(rule));
+        actions.addView(del, new LinearLayout.LayoutParams(0, iOSStyle.dp(ctx, 44), 1f));
+        iOSStyle.addCell(card, actions, true);
         return card;
+    }
+
+    private TextView action(String label, int color) {
+        TextView view = new TextView(ctx);
+        view.setText(label);
+        view.setTextColor(color);
+        view.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        view.setGravity(Gravity.CENTER);
+        return view;
+    }
+
+    private void confirmDelete(RulesConfig.Rule rule) {
+        AlertDialog dialog = new AlertDialog.Builder(ctx)
+                .setTitle("删除规则")
+                .setMessage("确定删除 " + rule.appPkg + " 的自动授权规则？")
+                .setPositiveButton("删除", (d, w) -> {
+                    List<RulesConfig.Rule> next = new ArrayList<>(RulesConfig.loadForApp(ctx));
+                    next.remove(rule);
+                    if (persistRules(next)) refreshList();
+                })
+                .setNegativeButton("取消", null).create();
+        iOSStyle.showDialog(dialog);
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(iOSStyle.DANGER);
     }
 
     private String describe(RulesConfig.Rule r) {
@@ -150,51 +173,96 @@ public final class RulesTab {
     }
 
     private void showAddDialog() {
+        showRuleDialog(null);
+    }
+
+    private void showRuleDialog(RulesConfig.Rule original) {
         LinearLayout form = new LinearLayout(ctx);
         form.setOrientation(LinearLayout.VERTICAL);
-        form.setPadding(iOSStyle.dp(ctx, 20), iOSStyle.dp(ctx, 10), iOSStyle.dp(ctx, 20), 0);
+        form.setPadding(iOSStyle.dp(ctx, 20), iOSStyle.dp(ctx, 8), iOSStyle.dp(ctx, 20), 0);
 
         final EditText pkgInput = new EditText(ctx);
         pkgInput.setHint("申请包名（发起录屏的 App）");
         pkgInput.setSingleLine(true);
+        if (original != null) pkgInput.setText(original.appPkg);
         form.addView(pkgInput);
+        TextView chooseApp = iOSStyle.actionRow(ctx, "从已安装应用中选择", "");
+        chooseApp.setTextColor(iOSStyle.ACCENT);
+        chooseApp.setOnClickListener(v -> AppPickerDialog.show(ctx, "选择申请应用",
+                pkg -> pkgInput.setText(pkg)));
+        form.addView(chooseApp);
 
         final EditText targetInput = new EditText(ctx);
         targetInput.setHint("目标包名（仅单应用-自定义时填写）");
         targetInput.setSingleLine(true);
+        if (original != null && original.targetPkg != null) targetInput.setText(original.targetPkg);
         form.addView(targetInput);
+        TextView chooseTarget = iOSStyle.actionRow(ctx, "选择目标应用", "");
+        chooseTarget.setTextColor(iOSStyle.ACCENT);
+        chooseTarget.setOnClickListener(v -> AppPickerDialog.show(ctx, "选择录制目标",
+                pkg -> targetInput.setText(pkg)));
+        form.addView(chooseTarget);
 
-        final int[] mode = {RulesConfig.MODE_FULL_SCREEN};
+        final int[] mode = {original == null ? RulesConfig.MODE_FULL_SCREEN : original.mode};
         final TextView modeBtn = new TextView(ctx);
-        modeBtn.setText("录制范围：整屏");
+        modeBtn.setText("录制范围：" + labelOf(mode[0]) + "  ›");
         modeBtn.setTextColor(iOSStyle.ACCENT);
         modeBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
         modeBtn.setGravity(Gravity.CENTER);
         modeBtn.setPadding(0, iOSStyle.dp(ctx, 12), 0, iOSStyle.dp(ctx, 12));
         modeBtn.setOnClickListener(v -> {
-            mode[0] = MODE_VALUES[(mode[0] + 1) % MODE_VALUES.length];
-            modeBtn.setText("录制范围：" + labelOf(mode[0]));
+            AlertDialog picker = new AlertDialog.Builder(ctx)
+                    .setTitle("选择录制范围")
+                    .setSingleChoiceItems(MODE_LABELS, mode[0], (d, which) -> {
+                        mode[0] = MODE_VALUES[which];
+                        modeBtn.setText("录制范围：" + labelOf(mode[0]) + "  ›");
+                        targetInput.setVisibility(mode[0] == RulesConfig.MODE_SINGLE_TARGET
+                                ? View.VISIBLE : View.GONE);
+                        chooseTarget.setVisibility(targetInput.getVisibility());
+                        d.dismiss();
+                    }).setNegativeButton("取消", null).create();
+            iOSStyle.showDialog(picker);
         });
         form.addView(modeBtn);
+        targetInput.setVisibility(mode[0] == RulesConfig.MODE_SINGLE_TARGET ? View.VISIBLE : View.GONE);
+        chooseTarget.setVisibility(targetInput.getVisibility());
 
-        new AlertDialog.Builder(ctx)
-                .setTitle("添加规则")
-                .setMessage("提示：查不到应用包名时，可在「设置-应用」详情页查看，或用 APK 分析工具获取。")
+        AlertDialog dialog = new AlertDialog.Builder(ctx)
+                .setTitle(original == null ? "添加规则" : "编辑规则")
                 .setView(form)
-                .setPositiveButton("保存", (d, w) -> {
+                .setPositiveButton("保存", null)
+                .setNegativeButton("取消", null).create();
+        iOSStyle.showDialog(dialog);
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
                     String pkg = pkgInput.getText().toString().trim();
-                    if (pkg.isEmpty()) return;
+                    if (!validPackage(pkg)) {
+                        pkgInput.setError("请输入有效包名");
+                        return;
+                    }
                     String target = mode[0] == RulesConfig.MODE_SINGLE_TARGET
                             ? targetInput.getText().toString().trim() : null;
-                    if (mode[0] == RulesConfig.MODE_SINGLE_TARGET
-                            && (target == null || target.isEmpty())) return;
+                    if (mode[0] == RulesConfig.MODE_SINGLE_TARGET && !validPackage(target)) {
+                        targetInput.setError("请选择或输入有效目标包名");
+                        return;
+                    }
                     List<RulesConfig.Rule> all = RulesConfig.loadForApp(ctx);
+                    if (original != null) all.remove(original);
+                    for (RulesConfig.Rule existing : all) {
+                        if (pkg.equals(existing.appPkg)) {
+                            pkgInput.setError("此应用已有规则，请编辑现有规则");
+                            return;
+                        }
+                    }
                     all.add(new RulesConfig.Rule(pkg, mode[0], target));
-                    persistRules(all);
-                    refreshList();
-                })
-                .setNegativeButton("取消", null)
-                .show();
+                    if (persistRules(all)) {
+                        dialog.dismiss();
+                        refreshList();
+                    }
+                });
+    }
+
+    private static boolean validPackage(String pkg) {
+        return pkg != null && pkg.matches("[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)+");
     }
 
     private static String labelOf(int mode) {
@@ -204,10 +272,14 @@ public final class RulesTab {
         return MODE_LABELS[0];
     }
 
-    private void persistRules(List<RulesConfig.Rule> rules) {
-            // 前端只做同步：权威数据始终在 Hook 后端 /data/system/mpfw/rules.json
-            RulesConfig.syncToSystemPath(RulesConfig.toJson(rules));
+    private boolean persistRules(List<RulesConfig.Rule> rules) {
+        if (!RulesConfig.syncToSystemPath(RulesConfig.toJson(rules))) {
+            Toast.makeText(ctx, "保存失败：请检查 Root 授权", Toast.LENGTH_LONG).show();
+            return false;
         }
+        RulesConfig.save(ctx.getFilesDir(), rules);
+        return true;
+    }
 
     /** iOS 风格蓝色大按钮（圆角 12dp 实心）。 */
     private static TextView bigBlueButton(Context c, String text) {
