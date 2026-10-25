@@ -24,8 +24,8 @@ import android.util.DisplayMetrics;
 import android.util.Log;
 import android.util.AtomicFile;
 import android.view.View;
-import android.widget.Button;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 
 import org.json.JSONArray;
@@ -55,23 +55,43 @@ public final class ProjectionSelfTestActivity extends Activity {
     protected void onCreate(android.os.Bundle state) {
         super.onCreate(state);
         Log.i("MPFw-SelfTest", "activity created package=" + getPackageName());
+        getWindow().setStatusBarColor(iOSStyle.BG);
+        getWindow().setNavigationBarColor(iOSStyle.BG);
+        getWindow().getDecorView().setSystemUiVisibility(
+                View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
         LinearLayout layout = new LinearLayout(this);
         layout.setOrientation(LinearLayout.VERTICAL);
-        layout.setPadding(32, 32, 32, 32);
+        layout.setBackgroundColor(iOSStyle.BG);
+        layout.addView(iOSStyle.sectionTitle(this, "录屏自测"));
+        LinearLayout card = iOSStyle.card(this);
+        TextView intro = iOSStyle.cellDetail(this,
+                "测试系统授权、画面获取和停止回调。报告保存在本应用文件目录。");
+        intro.setPadding(0, iOSStyle.dp(this, 12), 0, iOSStyle.dp(this, 12));
+        iOSStyle.addCell(card, intro, true);
+        layout.addView(card);
+        layout.addView(iOSStyle.sectionTitle(this, "测试场景"));
         status = new TextView(this);
-        layout.addView(status);
         addButton(layout, "整屏请求", CASE_FULL);
         addButton(layout, "用户选择范围", CASE_CHOICE);
         addButton(layout, "固定整屏请求下选择单应用", CASE_FIXED_CHOICE);
-        Button hold = new Button(this);
-        hold.setText("整屏持续录制 15 秒");
+        TextView hold = iOSStyle.button(this, "整屏持续录制 15 秒", false);
         hold.setOnClickListener(v -> runCase(CASE_FULL, 15000));
-        layout.addView(hold);
-        Button refresh = new Button(this);
-        refresh.setText("查看报告");
+        addButtonView(layout, hold);
+        TextView refresh = iOSStyle.button(this, "刷新报告", false);
         refresh.setOnClickListener(v -> showReport());
-        layout.addView(refresh);
-        setContentView(layout);
+        addButtonView(layout, refresh);
+        layout.addView(iOSStyle.sectionTitle(this, "最近报告"));
+        LinearLayout reportCard = iOSStyle.card(this);
+        status.setTextColor(iOSStyle.TEXT_SECONDARY);
+        status.setTextSize(12);
+        status.setTextIsSelectable(true);
+        status.setPadding(0, iOSStyle.dp(this, 10), 0, iOSStyle.dp(this, 10));
+        iOSStyle.addCell(reportCard, status, true);
+        layout.addView(reportCard);
+        scroll.addView(layout);
+        setContentView(scroll);
         showReport();
         runIntent(getIntent());
     }
@@ -90,10 +110,15 @@ public final class ProjectionSelfTestActivity extends Activity {
     }
 
     private void addButton(LinearLayout parent, String label, String caseName) {
-        Button button = new Button(this);
-        button.setText(label);
+        TextView button = iOSStyle.button(this, label, true);
         button.setOnClickListener(v -> runCase(caseName));
-        parent.addView(button);
+        addButtonView(parent, button);
+    }
+
+    private void addButtonView(LinearLayout parent, TextView button) {
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, iOSStyle.dp(this, 48));
+        params.setMargins(iOSStyle.dp(this, 16), 0, iOSStyle.dp(this, 16), iOSStyle.dp(this, 10));
+        parent.addView(button, params);
     }
 
     private void runCase(String caseName) {

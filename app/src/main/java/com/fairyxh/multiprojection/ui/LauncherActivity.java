@@ -67,7 +67,7 @@ public final class LauncherActivity extends Activity {
     /** 未检测到 root 时提示用户到 KernelSU 授权。 */
     private void showRootPrompt() {
         try {
-            new android.app.AlertDialog.Builder(this)
+            android.app.AlertDialog dialog = new android.app.AlertDialog.Builder(this)
                     .setTitle("需要 Root 权限")
                     .setMessage("已配置自动授权规则，但未检测到 Root 权限。\n\n"
                             + "请在 KernelSU 管理器中：\n"
@@ -77,7 +77,8 @@ public final class LauncherActivity extends Activity {
                             + "授权后保存规则会自动同步到系统路径，无需重启设备。")
                     .setPositiveButton("重新检测", (d, w) -> recheckRoot())
                     .setNegativeButton("知道了", null)
-                    .show();
+                    .create();
+            iOSStyle.showDialog(dialog);
         } catch (Throwable ignored) {
         }
     }
@@ -88,11 +89,12 @@ public final class LauncherActivity extends Activity {
             final boolean ok = com.fairyxh.multiprojection.RootCheck.isRootAvailable();
             runOnUiThread(() -> {
                 if (ok) {
-                    new android.app.AlertDialog.Builder(this)
+                    android.app.AlertDialog dialog = new android.app.AlertDialog.Builder(this)
                             .setTitle("Root 已生效")
                             .setMessage("授权成功，规则已自动同步。")
                             .setPositiveButton("好的", null)
-                            .show();
+                            .create();
+                    iOSStyle.showDialog(dialog);
                 } else {
                     showRootPrompt();
                 }
@@ -104,6 +106,9 @@ public final class LauncherActivity extends Activity {
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
                 getWindow().setStatusBarColor(iOSStyle.BG);
+                getWindow().setNavigationBarColor(iOSStyle.CARD);
+                getWindow().getDecorView().setSystemUiVisibility(
+                        View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
             }
         } catch (Throwable ignored) {
         }

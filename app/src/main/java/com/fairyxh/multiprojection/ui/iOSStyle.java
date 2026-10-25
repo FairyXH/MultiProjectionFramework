@@ -4,7 +4,9 @@ import android.content.Context;
 import android.app.AlertDialog;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.Typeface;
 import android.util.TypedValue;
+import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.LinearLayout;
@@ -117,6 +119,23 @@ public final class iOSStyle {
         row.setClickable(true);
         row.setFocusable(true);
         return row;
+    }
+
+    public static TextView button(Context c, String label, boolean primary) {
+        TextView button = new TextView(c);
+        button.setText(label);
+        button.setTextColor(primary ? CARD : ACCENT);
+        button.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        button.setTypeface(null, Typeface.BOLD);
+        button.setGravity(Gravity.CENTER);
+        button.setClickable(true);
+        button.setFocusable(true);
+        GradientDrawable background = new GradientDrawable();
+        background.setColor(primary ? ACCENT : CARD);
+        background.setCornerRadius(dp(c, 12));
+        button.setBackground(background);
+        button.setMinimumHeight(dp(c, 48));
+        return button;
     }
 
     /** 在 card 中追加一行 cell，带分隔线（最后一个不加）。 */
