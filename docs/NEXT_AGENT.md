@@ -665,6 +665,56 @@ export GRADLE_USER_HOME=/opt/gradle-home
   `content=1 targetUid=10310` → 最终 `session=content=1`，自测报告 `capture_pass`（33 帧非黑）。
   关键：**reassert 字段写回路径有效**，不再依赖 proceedWith。
 - 夸克 悬浮窗搜题（任务在后台）应同样走 task 会话 → 截到夸克自身冻结帧，不再全局。
+
+## [2026-10-25] 交接：自动授权/单应用范围修复进度（其他 Agent 接管）
+
+### 用户声明
+夸克只是拿来测模块有效性，与用途无关。本文档即交接点。
+
+### 当前已生效（真机 PKG110 已验证，构建已装并重启）
+- **架构**：Hook 后端权威数据 `/data/system/mpfw/rules.json`（root 写 644，system 可读）；
+  App 仅前端经 su 读写（loadForApp / syncToSystemPath / readSystemRulesViaSu），App 不后台。
+- **Root 检测弹窗**：启动时 `su -c id` 不可用 → 弹窗引导 KernelSU 授权（含“重新检测”）。
+- **自动授权 gate**（AutoGrantHook）：
+  - 整屏 / 单应用-自身（有 task，含后台任务）→ auto-grant；
+  - 单应用-自定义（如微信）→ 仅目标可见才 auto-grant，否则原生授权窗；
+  - 单应用规则任务丢失 → stop() 投影，绝不整屏。
+- **consent 最终化保护**：ColorOS `setReviewedConsentSessionLocked(ContentRecordingSession)`（1 参）
+  与 `setContentRecordingSession(ContentRecordingSession)` 均已 hook；`proceedWith` 在 libxposed
+  API102 不可用，改用 **post-assert 反射写回 `mSession`=task 会话**（实测有效）。
+- **Task 查找**：必须用 `ActivityTaskManager.getService()`（IActivityManager 无 4 参 getTasks，
+  曾导致 findTask 恒 null → 单目标永远弹窗/自身永远回退整屏）。
+- **自测验证**：临时规则“模块自身=单应用-自身”→ ProjectionSelfTestActivity →
+  `consent intercept → reassert → dispatchSessionSet content=1 targetUid=10310` → capture_pass。
+- 隐藏桌面图标=activity-alias LauncherAlias + LauncherActivity MAIN+MODULE_SETTINGS（管理器启动按钮保留）。
+
+### 关键平台限制（本次结论，勿重复踩坑）
+- **ColorOS 15 的 Task 录制不隔离悬浮层**：夸克单应用-自身时 WMS 确实收到
+  `session=content=1 targetUid=10360`（dispatchSessionSet 日志为证），但夸克前台 + 微信小窗
+  时截图仍带出微信小窗 → 实际录制源仍是整个 Display 合成结果。MediaProjection 也无法给
+  不可见应用录“冻结帧”（冻结帧只在 TaskSnapshot 里，无法注入录制流）。
+
+### 待办/决策（下一位 Agent）
+1. 单应用-自身在“有悬浮层覆盖/后台”时的预期行为未拍板：
+   a) 搜题类用“整屏”规则（所见即所得，自动授权不弹窗）；
+   b) 录前自动 `moveTaskToFront`（屏幕切到目标页，小窗被盖）；
+   c) 接受平台限制（无悬浮层时才是真单应用）。
+2. 可选验证：原生“单个应用”授权是否同样带出悬浮层（判断是否为 ROM 通病）。
+3. 遗留：system_server 内 ContentProvider 查询失败待定位（`provider fallback failed` 日志已埋，
+   RuleProvider 现经 su 读 /data/system）。
+4. 构建：`scripts/build-manual-apk.ps1`（Gradle loopback 坏）；重启可直接 `adb reboot`
+   （用户已授权，重启后暂停会话等指令）。
+
+### 关键提交
+- `205e726` post-assert task session after consent overwrite（自测验证）
+- `9d0b7df` hook 1-arg consent finalize + 单应用绝不回退整屏
+- `5cde894` ActivityTaskManager.getService 修 Task 查找
+- `645bed8` / `5287bf6` / `34e0dd4` / `3d2c7db` / `c299c33` / `8acedab` / `3c3b494` 详见 git log
+
+### 验证入口
+- 模块日志：`/data/adb/lspd/log/modules_<ts>.log`（grep AutoGrant/consent/reassert/dispatchSessionSet）
+- 自测报告：`/sdcard/Android/data/com.fairyxh.multiprojection/files/projection-self-test.json`
+- 规则文件：`/data/system/mpfw/rules.json`；设备现状：搜题酱=整屏 / 超星=整屏 / 夸克=单应用-自身
 - ⏳ 重启后新 hook 读 /data/system：桌面触发搜题酱 → 应见日志
   `single-app target not ready, fallback to native dialog` + 原生授权窗；
   微信安装并前台时 → 应见 `auto-grant hit` + `injected content session: target=com.tencent.mm`。
