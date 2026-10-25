@@ -652,6 +652,13 @@ export GRADLE_USER_HOME=/opt/gradle-home
   已改为优先 `ActivityTaskManager.getService()`（ATMS），找不到时打印全部 getTasks 重载签名。
 - ⏳ 重启后预期：夸克单应用-自身有 task → 注入 task 会话（不再全局）；
   微信单应用-自定义可见 → task 会话，不可见 → 原生授权窗。
+- **consent 最终化覆盖整屏（commit 9d0b7df）**：ColorOS 的 `setReviewedConsentSessionLocked`
+  是 1 参版本（仅 ContentRecordingSession），且另有 `setContentRecordingSession(ContentRecordingSession)`
+  落盘方法；两者都已 hook：当投影在我们注入过 task 会话的弱引用表里，把入参换回 task 会话。
+  同时按用户红线收紧：**单应用规则绝不回退整屏**——自身必须有 task（后台录冻结帧），
+  gate 阶段查不到任务直接走原生授权窗；注入瞬间任务丢失则立即 stop() 投影。
+- ⏳ 重启后预期（再次）：夸克悬浮窗搜题应保留 `content=1` task 会话，截图不再出现桌面/全局；
+  若夸克在后台则截到夸克自己的冻结帧。
 - ⏳ 重启后新 hook 读 /data/system：桌面触发搜题酱 → 应见日志
   `single-app target not ready, fallback to native dialog` + 原生授权窗；
   微信安装并前台时 → 应见 `auto-grant hit` + `injected content session: target=com.tencent.mm`。
