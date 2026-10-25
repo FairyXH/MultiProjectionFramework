@@ -634,6 +634,10 @@ export GRADLE_USER_HOME=/opt/gradle-home
   并 **Toast 提示“单应用录制目标不可用，本次已取消自动授权，请重新发起”**（system_server 上下文弹）。
 - `isRuleReady()`：整屏规则恒就绪；单应用要求目标非空且在前台可解析。
 - 微信在跑时 findForegroundTask 能命中其 task（含 user999 克隆实例），走正常 auto-grant + 单应用注入。
+- **修正（commit 5287bf6）**：单应用-自身不再要求目标可见（申请方自己必然在运行，允许后台任务），
+  只有单应用-自定义要求目标可见可录。真机日志曾复现夸克 single_self 误弹窗
+  （`single-app target not ready: pkg=com.quark.browser mode=single_self`），根因是
+  `getTasks(filterOnlyVisibleTasks=true)` 过滤掉后台任务 → 改为 `findTask(target, onlyVisible)`。
 
 ### 过渡与验证
 - 已装新包；/data/misc 置 `[]`（旧运行 hook 读到空规则 → 立即恢复原生弹窗，不再整屏自动授权）。
