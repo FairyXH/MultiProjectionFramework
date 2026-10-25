@@ -26,11 +26,13 @@ public final class ProjectionProcessProtection {
     private static volatile long lastRefresh;
     private static volatile boolean installed;
     private static volatile Context systemContext;
+    private static volatile XposedInterface hookApi;
 
     private ProjectionProcessProtection() {}
 
     public static synchronized void install(XposedInterface api, ClassLoader cl, Context context) {
         if (installed || api == null) return;
+        hookApi = api;
         systemContext = context;
         try {
             Class<?> ams = Class.forName("com.android.server.am.ActivityManagerService", false, cl);
@@ -49,7 +51,7 @@ public final class ProjectionProcessProtection {
                             String pkg = (String) args[0];
                             int userId = (Integer) args[1];
                             if (isProtected(pkg, userId)) {
-                                Log.i(TAG, "blocked force-stop: pkg=" + pkg + " user=" + userId);
+                                log(Log.INFO, "blocked force-stop: pkg=" + pkg + " user=" + userId);
                                 return null;
                             }
                             return chain.proceed();
@@ -76,9 +78,9 @@ public final class ProjectionProcessProtection {
             }, "MPFw-ProcessProtect");
             refreshThread.setDaemon(true);
             refreshThread.start();
-            Log.i(TAG, "force-stop and lmkd hooks installed");
+            log(Log.INFO, "force-stop and lmkd hooks installed");
         } catch (Throwable t) {
-            Log.e(TAG, "hook install failed", t);
+            log(Log.ERROR, "hook install failed: " + t);
         }
     }
 
@@ -150,11 +152,19 @@ public final class ProjectionProcessProtection {
             protectedUids = Collections.unmodifiableSet(uids);
             protectedPackages = Collections.unmodifiableSet(packages);
             if (lastRefresh == 0 || changed) {
-                Log.i(TAG, "authorized rule packages protected: " + packages.size());
+                log(Log.INFO, "authorized rule packages protected: " + packages.size());
             }
             lastRefresh = SystemClock.uptimeMillis();
         } catch (Throwable t) {
-            Log.w(TAG, "refresh failed: " + t);
+            log(Log.WARN, "refresh failed: " + t);
         }
+    }
+
+    private static void log(int level, String message) {
+        try {
+            XposedInterface api = hookApi;
+            if (api != null) api.log(level, TAG, message);
+        } catch (Throwable ignored) { }
+        Log.println(level, TAG, message);
     }
 }
