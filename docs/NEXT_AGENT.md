@@ -1,5 +1,13 @@
 # NEXT_AGENT.md — Agent 接力文档
 
+## [2026-10-25] 单应用仍截到微信小窗：定位到会话先后顺序，修复待重启实测
+
+- 用户报告：夸克规则为“单应用-自身”，夸克前台叠加微信小窗时，截图仍包含微信小窗。
+- 设备日志 `modules_2026-10-25T21:03:40.016093.log` 证明：夸克授权最终化时，`setContentRecordingSession` 首先向 WMS 发送 `RECORD_CONTENT_DISPLAY`（VD 4），随后旧 Hook 只在 `proceed()` 返回后改写 `projection.mSession`，VD 创建回调再发送 `RECORD_CONTENT_TASK`（同一 VD 4）。`dispatchSessionSet content=1` 只证明服务端再次发起调用，不证明 WMS 接受了切换。
+- 设备反编译 `ContentRecordingController.setContentRecordingSessionLocked`：若前后会话使用同一 VD，且旧会话不处于 `waitingForConsent`，直接忽略后来的会话。因此旧实现实际镜像仍可能是整屏；此前“ColorOS Task 录制不隔离悬浮层”的结论证据不足。
+- 提交 `0eba9e1`：`AutoGrantHook.interceptConsentSession` 改用 libxposed API 102 的 `Chain.proceed(Object[])`，在原方法执行前将整屏入参换成已注入的 task 会话。`setReviewedConsentSessionLocked` 会设置 VD id 和 consent 状态，首次到 WMS 即应为 task 会话。手工 APK 构建通过；需安装、重启后验证真实截图范围。
+- 验证条件：同一夸克 task，分别在有/无微信小窗时截图；确认日志中首次发给 WMS 的会话即 `content=1 targetUid=10360`，且截图不含微信。若仍包含小窗，再调查 WindowContainer 层级及 ROM 扩展行为。
+
 ## [2026-10-25 14:00] 夸克/搜题酱并行限制确认：采用串行方案（WMS 单 mSession 硬限制）
 
 - **最终结论（日志实证）**：ColorOS WMS `ContentRecordingController` 全局单 `mSession`，同一真实 Display 上两个 App 同时录不同 task（搜题酱→微信 session=content(1) targetUid=10350、夸克→酷安 session=content(1) targetUid=10373）必然互顶：后启动者替换 WMS 会话 → 先启动者取不到帧 → App 主动 stop/重试 → 反复弹窗（用户感知"掉授权"）。反编译确认 `ContentRecorder` 每 Display 单 Surface，Java 层 Hook 无法解决。
