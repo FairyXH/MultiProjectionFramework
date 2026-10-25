@@ -178,21 +178,29 @@ public final class RulesConfig {
      * 若设备未授权 App 的 su 调用，此同步静默失败（规则仍保存在 App 私有目录，
      * 经 ContentProvider 兜底读取，查询会拉起 App 进程）。</p>
      */
-    public static void syncToSystemPath(String rulesJson) {
+    public static boolean syncToSystemPath(String rulesJson) {
         try {
-            if (rulesJson == null) return;
+            if (rulesJson == null) return false;
             Process p = Runtime.getRuntime().exec(new String[]{
                     "su", "-c",
                     "mkdir -p /data/system/mpfw && chmod 755 /data/system/mpfw && "
-                            + "echo '" + rulesJson.replace("'", "'\\''") + "' > /data/system/mpfw/rules.json && "
-                            + "chmod 644 /data/system/mpfw/rules.json"
+                            + "printf '%s' '" + rulesJson.replace("'", "'\\''")
+                            + "' > /data/system/mpfw/rules.json.tmp && "
+                            + "chmod 644 /data/system/mpfw/rules.json.tmp && "
+                            + "mv /data/system/mpfw/rules.json.tmp /data/system/mpfw/rules.json"
             });
-            int code = p.waitFor();
+            if (!p.waitFor(5, java.util.concurrent.TimeUnit.SECONDS)) {
+                p.destroy();
+                return false;
+            }
+            int code = p.exitValue();
             if (code != 0) {
                 Log.w(TAG, "syncToSystemPath su failed: " + code);
             }
+            return code == 0;
         } catch (Throwable t) {
             Log.w(TAG, "syncToSystemPath failed: " + t);
+            return false;
         }
     }
 
@@ -202,13 +210,9 @@ public final class RulesConfig {
      * 必须经 su）。前端只做同步，后端文件是唯一权威数据。
      */
     public static List<Rule> loadForApp(Context ctx) {
-        List<Rule> rules = ctx == null ? null : load(ctx.getFilesDir());
-        if (rules != null && !rules.isEmpty()) return rules;
         String json = readSystemRulesViaSu();
-        if (json == null || json.isEmpty() || "null".equals(json)) {
-            return new ArrayList<>(0);
-        }
-        return parse(json);
+        if (json != null && !json.isEmpty() && !"null".equals(json)) return parse(json);
+        return ctx == null ? new ArrayList<>(0) : load(ctx.getFilesDir());
     }
 
     /** 经 su(root) 读取 /data/system/mpfw/rules.json；失败返回 null。 */
