@@ -522,3 +522,32 @@ export GRADLE_USER_HOME=/opt/gradle-home
    `startProjectionLocked evict-pre: pkg=... moved to multi table`（此前从未出现）
 2. 夸克/搜题酱互开 → 两者都不掉权限、不崩溃
 3. 若仍崩溃：查 `stop() called on already-stopped projection` 是否出现（二次防护命中）
+
+## [2026-10-25] 修复：隐藏桌面图标后 LSPosed 管理器“启动”按钮消失
+
+### 用户反馈
+点击“隐藏桌面图标”后，LSPosed 管理器（org.lsposed.manager 2.2.1）里模块卡片的“启动”按钮消失；其他模块不受影响。
+
+### 根因
+- LSPosed 管理器对“启动”按钮的判定在 `AppHelper.getSettingsIntent(pkg, userId)`：按
+  `de.robv.android.xposed.category.MODULE_SETTINGS` → `CATEGORY_INFO` → `CATEGORY_LAUNCHER`
+  顺序 `queryIntentActivitiesAsUser(..., flags=0)`；`ModulesFragment` 在 intent==null 时移除
+  `menu_launch`（源码：LSPosed/LSPosed `app/src/main/java/org/lsposed/manager/adapters/AppHelper.java`）。
+- 本模块入口全在 `LauncherAlias`（MAIN+LAUNCHER）上；禁用 alias 隐藏图标后三个顺序全部落空
+  （默认查询不含 disabled 组件）→ 按钮消失。
+- 复现：旧版隐藏态下 `cmd package query-activities -a MAIN -c de.robv.android.xposed.category.MODULE_SETTINGS`
+  返回 No activities found。
+
+### 修复（不造轮子，社区模板同款）
+- `LauncherActivity` 本体加 `MAIN + de.robv.android.xposed.category.MODULE_SETTINGS + DEFAULT`
+  intent-filter（同 banchengkemeng/LSPosedModuleTemplate 等模板做法），本体永不禁用；
+  桌面图标仍由 `LauncherAlias` 承载、开关只切 alias。
+- 效果：alias 无论开/关，管理器都能解析到 `LauncherActivity` → “启动”按钮常驻；
+  `am start -a MAIN -c de.robv.android.xposed.category.MODULE_SETTINGS -p com.fairyxh.multiprojection`
+  可正常拉起模块界面（需 DEFAULT 才能隐式解析；管理器走 query+setClassName，不受影响）。
+
+### 验证（真机 PKG110 / LSPosed 2.2.1，alias 保持用户隐藏态）
+- alias enabled → LAUNCHER 查询返回 LauncherAlias；disable 后返回 No activities found（图标隐藏）。
+- alias 关闭状态下：MODULE_SETTINGS 查询恒返回 LauncherActivity；am start 实际拉起
+  topResumedActivity=com.fairyxh.multiprojection/.ui.LauncherActivity。
+- 管理器“启动”按钮逻辑 = getSettingsIntent 非空，等价于上述 MODULE_SETTINGS 查询命中。

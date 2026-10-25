@@ -13,8 +13,16 @@
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
 
         <activity
-                    android:name=".ui.LauncherActivity"
-                    android:exported="true" />
+            android:name=".ui.LauncherActivity"
+            android:exported="true">
+            <!-- LSPosed 管理器“启动”按钮的入口：MAIN + MODULE_SETTINGS。
+                 LauncherActivity 本体永不禁用，即使桌面图标 alias 被关，管理器仍能解析到它。 -->
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="de.robv.android.xposed.category.MODULE_SETTINGS" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
 
                 <!-- 桌面图标入口走 alias：隐藏图标只禁用 alias，LauncherActivity 本体保持可用，
                      以便从 LSPosed 管理器/重启入口仍能打开模块界面。 -->
