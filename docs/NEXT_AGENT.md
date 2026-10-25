@@ -646,6 +646,12 @@ export GRADLE_USER_HOME=/opt/gradle-home
   有 task 则录自身，**无任务（悬浮窗/后台）回退整屏会话**——悬浮窗搜题自动授权不弹窗；
   单应用-自定义仍要求目标可见可录，不确定回退原生授权窗。
 - findTask 增加“no match”诊断日志（tasks 数），便于继续排查 getTasks 返回集。
+- **真正根因（commit 待填）**：`getTasks(4) not found on IActivityTaskManager` ——
+  `ActivityManager.getService()` 返回 IActivityManager，ColorOS Android 15 上无 4 参 getTasks，
+  导致 findTask 从引入 gate 起恒返回 null：单目标永远“不可解析”（弹窗）、自身永远“无任务”（回退整屏）。
+  已改为优先 `ActivityTaskManager.getService()`（ATMS），找不到时打印全部 getTasks 重载签名。
+- ⏳ 重启后预期：夸克单应用-自身有 task → 注入 task 会话（不再全局）；
+  微信单应用-自定义可见 → task 会话，不可见 → 原生授权窗。
 - ⏳ 重启后新 hook 读 /data/system：桌面触发搜题酱 → 应见日志
   `single-app target not ready, fallback to native dialog` + 原生授权窗；
   微信安装并前台时 → 应见 `auto-grant hit` + `injected content session: target=com.tencent.mm`。

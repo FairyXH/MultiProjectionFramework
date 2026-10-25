@@ -516,23 +516,51 @@ public final class AutoGrantHook {
      * 查询目标包对应的 task。onlyVisible=true 时只返回可见任务（Task 录制才有画面）；
      * false 时含后台任务（用于“单应用-自身”，申请方自己必然可录）。
      */
-    private static Object findTask(String targetPkg, boolean onlyVisible) {
+    /** 取 IActivityTaskManager（ATMS）实例；失败回退 IActivityManager。 */
+    private static Object getActivityTaskService() {
+        try {
+            Class<?> atm = Class.forName("android.app.ActivityTaskManager");
+            Method gs = atm.getMethod("getService");
+            gs.setAccessible(true);
+            return gs.invoke(null);
+        } catch (Throwable t) {
+            logW("ActivityTaskManager.getService failed: " + t);
+        }
         try {
             Method getService = android.app.ActivityManager.class.getMethod("getService");
-            Object atms = getService.invoke(null);
-            Method getTasks = null;
-            for (Method m : atms.getClass().getMethods()) {
-                if ("getTasks".equals(m.getName()) && m.getParameterCount() == 4
-                        && int.class == m.getParameterTypes()[0]
-                        && boolean.class == m.getParameterTypes()[1]
-                        && boolean.class == m.getParameterTypes()[2]
-                        && int.class == m.getParameterTypes()[3]) {
-                    getTasks = m;
-                    break;
-                }
+            return getService.invoke(null);
+        } catch (Throwable t) {
+            logW("ActivityManager.getService failed: " + t);
+        }
+        return null;
+    }
+
+    /** 在 binder 接口上查找 4 参 getTasks(int, boolean, boolean, int)；找不到时输出全部重载便于适配。 */
+    private static Method findGetTasksMethod(Class<?> iface) {
+        if (iface == null) return null;
+        for (Method m : iface.getMethods()) {
+            if ("getTasks".equals(m.getName()) && m.getParameterCount() == 4
+                    && int.class == m.getParameterTypes()[0]
+                    && boolean.class == m.getParameterTypes()[1]
+                    && boolean.class == m.getParameterTypes()[2]
+                    && int.class == m.getParameterTypes()[3]) {
+                return m;
             }
+        }
+        StringBuilder sigs = new StringBuilder();
+        for (Method m : iface.getMethods()) {
+            if ("getTasks".equals(m.getName())) sigs.append(m).append("; ");
+        }
+        logW("getTasks overloads on " + iface.getName() + ": " + sigs);
+        return null;
+    }
+
+    private static Object findTask(String targetPkg, boolean onlyVisible) {
+        try {
+            Object atms = getActivityTaskService();
+            Method getTasks = findGetTasksMethod(atms == null ? null : atms.getClass());
             if (getTasks == null) {
-                logW("getTasks(4) not found on IActivityTaskManager");
+                logW("getTasks(4) not found on " + (atms == null ? "null" : atms.getClass().getName()));
                 return null;
             }
             List<?> tasks = (List<?>) getTasks.invoke(atms, 100, onlyVisible, false, -1);
