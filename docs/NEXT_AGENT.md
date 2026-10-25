@@ -1,5 +1,10 @@
 # NEXT_AGENT.md — Agent 接力文档
 
+## [2026-10-25] 首次前置替换导致夸克无帧：补齐 task 会话最终化（待重启实测）
+
+- 重启后夸克两次截图失败。`artifacts/device-tests/modules-single-app-failure-20261025.log`：`21:28:36.861` 首次向 WMS 发送的已是 task session，但它仍为 `virtualDisplayId=-1, waitingForConsent=true`；虚拟显示回调随后发送 `virtualDisplayId=3, waitingForConsent=true`。WMS 因仍等待授权而不启动镜像，夸克约 0.7 秒后主动 stop/retry。PureShot 会排除部分悬浮窗和状态栏，后续范围验证应以夸克实际输出图像为准。
+- 提交 `fdf7a20`：在前置替换时，先从系统已批准的 incoming session 复制 virtualDisplayId，并把注入的 task session 标为 `waitingForConsent=false`，再调用原 `setContentRecordingSession`。这样 WMS 首次收到的是可启动录制的 task session。APK 手工构建通过；待安装、重启后验证夸克能取帧，以及叠加微信小窗时实际输出不含微信。
+
 ## [2026-10-25] 单应用仍截到微信小窗：定位到会话先后顺序，修复待重启实测
 
 - 用户报告：夸克规则为“单应用-自身”，夸克前台叠加微信小窗时，截图仍包含微信小窗。
