@@ -48,6 +48,9 @@ public final class AutoGrantHook {
     private static volatile android.content.Context sContext;
     /** 已确认可用的 Context（首次成功解析后缓存，避免反复反射）。 */
     private static volatile android.content.Context sResolvedContext;
+    /** 已注入 task 会话的投影（弱引用），consent 最终化时据此保留单应用范围。 */
+    private static final java.util.Set<Object> sInjectedTaskSessions =
+            java.util.Collections.newSetFromMap(new java.util.WeakHashMap<Object, Boolean>());
 
     private AutoGrantHook() {}
 
@@ -240,6 +243,68 @@ public final class AutoGrantHook {
         } catch (Throwable t) {
             logW("hook MediaProjection.stop failed: " + t);
         }
+
+        // 5. 保留单应用 task 会话：AOSP setReviewedConsentSessionLocked 免弹窗 consent
+        //    最终化时固定用 createDisplaySession(0) 覆盖 mSession，导致单应用被录成整屏。
+        //    拦截该方法，把入参换成我们注入的 task 会话，让系统按 task 完成最终化。
+        try {
+            Method reviewed = null;
+            for (Method m : serverCls.getDeclaredMethods()) {
+                if ("setReviewedConsentSessionLocked".equals(m.getName()) && m.getParameterCount() == 2) {
+                    reviewed = m;
+                    break;
+                }
+            }
+            if (reviewed == null) {
+                StringBuilder candidates = new StringBuilder();
+                for (Method m : serverCls.getDeclaredMethods()) {
+                    String n = m.getName();
+                    if (n.contains("Consent") || n.contains("Reviewed") || n.contains("Session")) {
+                        candidates.append(m).append("; ");
+                    }
+                }
+                logW("setReviewedConsentSessionLocked not found, candidates: " + candidates);
+            } else {
+                reviewed.setAccessible(true);
+                sApi.hook(reviewed)
+                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                        .intercept(chain -> {
+                            try {
+                                Object[] args = chain.getArgs() == null ? null : chain.getArgs().toArray();
+                                Object proj = args != null && args.length > 0 ? args[0] : null;
+                                if (proj != null && sInjectedTaskSessions.contains(proj)) {
+                                    Object ours = fieldFromChain(proj, "mSession");
+                                    if (ours != null && args != null && args.length > 1) {
+                                        logI("preserve injected task session: " + pkgOfProjection(proj));
+                                        args[1] = ours;
+                                        try {
+                                            Method pw = null;
+                                            for (Method m : chain.getClass().getMethods()) {
+                                                if ("proceedWith".equals(m.getName())) {
+                                                    pw = m;
+                                                    break;
+                                                }
+                                            }
+                                            if (pw != null) {
+                                                pw.setAccessible(true);
+                                                return pw.invoke(chain, (Object) args);
+                                            }
+                                        } catch (Throwable t) {
+                                            logW("proceedWith failed, fallback plain proceed: " + t);
+                                        }
+                                    }
+                                }
+                                return chain.proceed();
+                            } catch (Throwable t) {
+                                logW("consent-preserve handler failed: " + t);
+                                return chain.proceed();
+                            }
+                        });
+                logI("consent-preserve hook installed: " + reviewed);
+            }
+        } catch (Throwable t) {
+            logW("hook setReviewedConsentSessionLocked failed: " + t);
+        }
     }
 
     /** system_server 上下文弹 Toast（竞态降级时给用户明确提示）。 */
@@ -375,6 +440,9 @@ public final class AutoGrantHook {
         Field sessionField = projectionCls.getDeclaredField("mSession");
         sessionField.setAccessible(true);
         sessionField.set(projection, session);
+        if (targetPkg != null && !targetPkg.isEmpty()) {
+            sInjectedTaskSessions.add(projection);
+        }
 
         // 【关键】把 session 设为 waitingForConsent=true，模拟"授权页等待用户同意"状态。
         // 免弹窗分支（hasProjectionPermission=true）SystemUI 会走 finish(1, proj) ->
