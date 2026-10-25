@@ -51,6 +51,8 @@ public final class AutoGrantHook {
     /** 已注入 task 会话的投影（弱引用），consent 最终化时据此保留单应用范围。 */
     private static final java.util.Map<Object, Object> sInjectedTaskSessions =
             java.util.Collections.synchronizedMap(new java.util.WeakHashMap<Object, Object>());
+    /** 最近一次自动授权的投影（串行使用，consent 晚到回调时定位用）。 */
+    private static volatile Object sLastAutoGrantProjection;
 
     private AutoGrantHook() {}
 
@@ -176,6 +178,7 @@ public final class AutoGrantHook {
                                     showToast(ctx, "单应用录制目标不可用，本次已取消自动授权，请重新发起");
                                     return result;
                                 }
+                            sLastAutoGrantProjection = result;
                                 // 规则内 App 才补 AppOps 持久化（等效整屏弹窗授权语义），
                                 // 保证 hasProjectionPermission 后续免弹窗直达。
                                 grantProjectMediaAppOp(chain, ctx, uid, pkg);
@@ -259,7 +262,7 @@ public final class AutoGrantHook {
             reviewed1.setAccessible(true);
             sApi.hook(reviewed1)
                     .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                    .intercept(chain -> interceptConsentSession(chain));
+                    .intercept(chain -> interceptConsentSession(chain, "reviewed"));
             logI("consent-preserve hook installed (reviewed, 1-arg): " + reviewed1);
         }
         Method setCrs = null;
@@ -274,9 +277,31 @@ public final class AutoGrantHook {
             setCrs.setAccessible(true);
             sApi.hook(setCrs)
                     .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                    .intercept(chain -> interceptConsentSession(chain));
+                    .intercept(chain -> interceptConsentSession(chain, "reviewed"));
             logI("consent-preserve hook installed (setContentRecordingSession): " + setCrs);
         }
+        Method dispatchSessionSet = null;
+        for (Method m : serverCls.getDeclaredMethods()) {
+            if ("dispatchSessionSet".equals(m.getName()) && m.getParameterCount() == 2) {
+                dispatchSessionSet = m;
+                break;
+            }
+        }
+        if (dispatchSessionSet != null) {
+            dispatchSessionSet.setAccessible(true);
+            sApi.hook(dispatchSessionSet)
+                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .intercept(chain -> {
+                        try {
+                            Object[] args = chain.getArgs() == null ? null : chain.getArgs().toArray();
+                            logI("dispatchSessionSet: info=" + (args == null || args.length < 1 ? "?" : args[0])
+                                    + " session=" + describeSession(args == null || args.length < 2 ? null : args[1]));
+                        } catch (Throwable ignored) { }
+                        return chain.proceed();
+                    });
+            logI("dispatchSessionSet hook installed");
+        }
+
         if (reviewed1 == null && setCrs == null) {
             logW("no consent session hook available; candidates logged above");
         }
@@ -294,11 +319,12 @@ public final class AutoGrantHook {
     }
 
     /** consent 最终化拦截：把我们注入的 task 会话换回入参，避免被整屏会话覆盖。 */
-    private static Object interceptConsentSession(Object chainObj) {
+    private static Object interceptConsentSession(Object chainObj, String tag) {
         try {
             Object argsObj = chainObj.getClass().getMethod("getArgs").invoke(chainObj);
             Object[] args = argsObj == null ? null : ((java.util.List<?>) argsObj).toArray();
             Object proj = currentConsentProjection(chainObj.getClass().getMethod("getThisObject").invoke(chainObj));
+            if (proj == null) proj = sLastAutoGrantProjection;
             Object ours = proj == null ? null : sInjectedTaskSessions.get(proj);
             if (ours == null) {
                 // 兜底：扫描已注入的投影中 waitingForConsent 的那一个
@@ -314,18 +340,64 @@ public final class AutoGrantHook {
                     }
                 }
             }
+            logI("consent intercept " + tag + ": proj=" + (proj == null ? "null" : pkgOfProjection(proj))
+                    + " ours=" + (ours != null) + " incoming="
+                    + describeSession(args == null || args.length == 0 ? null : args[0]));
             if (ours != null && args != null && args.length > 0 && args[0] != ours) {
-                logI("preserve injected task session: " + pkgOfProjection(proj));
                 args[0] = ours;
                 Object r = proceedWithArgs(chainObj, args);
-                if (r != null) return r;
+                if (r != null) {
+                    reassertTaskSession(proj, ours, tag);
+                    return r;
+                }
+                logW("consent intercept " + tag + ": proceedWith unavailable, post-assert only");
             }
-            return chainObj.getClass().getMethod("proceed").invoke(chainObj);
+            Object res = chainObj.getClass().getMethod("proceed").invoke(chainObj);
+            if (ours != null) reassertTaskSession(proj, ours, tag);
+            return res;
         } catch (Throwable t) {
+            logW("consent intercept " + tag + " failed: " + t);
             try { return chainObj.getClass().getMethod("proceed").invoke(chainObj); }
             catch (Throwable t2) { return null; }
         }
     }
+
+    /** consent 最终化后强制写回 task 会话，防止 ColorOS 方法内部再覆盖成整屏。 */
+    private static void reassertTaskSession(Object proj, Object ours, String tag) {
+        if (proj == null || ours == null) return;
+        try {
+            Object cur = fieldFromChain(proj, "mSession");
+            if (cur == ours) return;
+            logW("reassert " + tag + ": session changed " + describeSession(cur) + " -> " + describeSession(ours));
+            java.lang.reflect.Field f = null;
+            for (Class<?> c = proj.getClass(); c != null; c = c.getSuperclass()) {
+                try { f = c.getDeclaredField("mSession"); break; } catch (NoSuchFieldException ignored) { }
+            }
+            if (f == null) return;
+            f.setAccessible(true);
+            f.set(proj, ours);
+            try {
+                ours.getClass().getMethod("setWaitingForConsent", boolean.class).invoke(ours, false);
+            } catch (Throwable ignored) { }
+            logI("reassert " + tag + ": done, mSession=" + describeSession(fieldFromChain(proj, "mSession")));
+        } catch (Throwable t) {
+            logW("reassert " + tag + " failed: " + t);
+        }
+    }
+
+    /** 描述 ContentRecordingSession：contentType/targetUid。 */
+    private static String describeSession(Object s) {
+        if (s == null) return "null";
+        try {
+            Object ct = s.getClass().getMethod("getContentType").invoke(s);
+            Object tu = null;
+            try { tu = s.getClass().getMethod("getTargetUid").invoke(s); } catch (Throwable ignored) { }
+            return "ct=" + ct + " uid=" + tu;
+        } catch (Throwable t) {
+            return s.toString();
+        }
+    }
+
 
     /** 从 MediaProjectionManagerService 实例取当前 consent 投影（mProjectionGrant.getProjection()）。 */
     private static Object currentConsentProjection(Object svc) {

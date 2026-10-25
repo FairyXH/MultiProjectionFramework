@@ -659,6 +659,12 @@ export GRADLE_USER_HOME=/opt/gradle-home
   gate 阶段查不到任务直接走原生授权窗；注入瞬间任务丢失则立即 stop() 投影。
 - ⏳ 重启后预期（再次）：夸克悬浮窗搜题应保留 `content=1` task 会话，截图不再出现桌面/全局；
   若夸克在后台则截到夸克自己的冻结帧。
+- **自测验证通过（commit 待填）**：临时规则“模块自身=单应用-自身”跑 ProjectionSelfTestActivity，
+  日志链：consent intercept reviewed（系统想覆盖成整屏）→ proceedWith 不可用（API102 无 proceedWith）
+  → **post-assert 强制写回 mSession=task 会话** → dispatchSessionSet 落给 WMS 的是
+  `content=1 targetUid=10310` → 最终 `session=content=1`，自测报告 `capture_pass`（33 帧非黑）。
+  关键：**reassert 字段写回路径有效**，不再依赖 proceedWith。
+- 夸克 悬浮窗搜题（任务在后台）应同样走 task 会话 → 截到夸克自身冻结帧，不再全局。
 - ⏳ 重启后新 hook 读 /data/system：桌面触发搜题酱 → 应见日志
   `single-app target not ready, fallback to native dialog` + 原生授权窗；
   微信安装并前台时 → 应见 `auto-grant hit` + `injected content session: target=com.tencent.mm`。
