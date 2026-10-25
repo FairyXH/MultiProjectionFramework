@@ -1,5 +1,14 @@
 # NEXT_AGENT.md — Agent 接力文档
 
+## [2026-10-25] 本机 ADB 复测与日志改造（进行中）
+
+- 当前工作区：Windows `D:\Files\Develop\Android\MultiProjectionFramework`，ADB 设备 `3B6F6JE910B4WVXT`（PKG110 / Android 15），已安装模块 v1.6.0；开始时 Git 工作区干净。
+- 发现 v1.6.0 `MultiSessionHook.onStartProjectionLocked` 在平移旧投影时写 `old.mToken=null`，但 `isActiveInTable` 以 `mToken!=null` 判断活跃。此处与“旧投影继续可用”目标冲突，待修复并真机复测。
+- `Diagnostics` 改为每个生命周期调用记录相同 `event` 编号的 enter/exit/error、耗时、投影对象本地 ID、uid/pkg、tokenLive、VD id、session；仅对 `isCurrentProjection` 和 FGS 高频事件采样。不得输出 Binder token 原值。
+- Windows 本机构建暂未通过：Gradle 9.3.1 在任务执行前报 `java.io.IOException: Unable to establish loopback connection`（`--console=plain --no-daemon`，日志 `build-diagnostics.log`）；IPv4 JVM 参数复试仍同样失败。这是构建环境阻断，尚不能宣称代码编译通过或安装新 APK。
+- 当前 LSPosed 日志文件为 `/data/adb/lspd/log/modules_2026-10-24T22:41:02.840548.log`，截至本次检查未检出 MPFw/MultiSession 条目。先确认模块是否实际启用、作用域与重启加载状态，再解释测试结果。
+- 仍需：编译日志改造、修复多会话状态、实现模块 App 自测与 JSON 报告、部署、真机执行范围/隔离矩阵。每个阶段完成后立即追加此文档和提交。
+
 > 新会话/新 Agent 先读本文件 + `docs/PROGRESS.md` + `docs/HOOK_POINTS.md` + `docs/ARCHITECTURE.md`，再动代码。
 
 ## 项目一句话

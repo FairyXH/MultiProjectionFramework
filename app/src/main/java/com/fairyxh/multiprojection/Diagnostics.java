@@ -2,11 +2,13 @@ package com.fairyxh.multiprojection;
 
 import android.content.Context;
 import android.os.IBinder;
+import android.os.SystemClock;
 import android.os.UserHandle;
 import android.util.Log;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.concurrent.atomic.AtomicLong;
 
 import io.github.libxposed.api.XposedInterface;
 
@@ -24,7 +26,8 @@ public final class Diagnostics {
     private static final int MAX_ATTEMPTS = 6;
     private static final long RETRY_MS = 1500L;
     private static volatile boolean installed;
-    private static volatile long lastLogTs;
+    private static final AtomicLong EVENT_ID = new AtomicLong();
+    private static final AtomicLong LAST_NOISY_LOG_MS = new AtomicLong();
     private static volatile XposedInterface sApi;
     private static volatile ClassLoader sClassLoader;
 
@@ -128,6 +131,16 @@ public final class Diagnostics {
         hookEntryExit(api, cls.getDeclaredMethod("handleForegroundServicesChanged",
                         int.class, int.class, int.class),
                 "handleForegroundServicesChanged", "pid,uid,types");
+        hookEntryExit(api, mpClass.getDeclaredMethod("start", Class.forName(
+                        "android.media.projection.IMediaProjectionCallback", false, cl)),
+                "projection.start", null);
+        hookEntryExit(api, mpClass.getDeclaredMethod("stop"), "projection.stop", null);
+        try {
+            hookEntryExit(api, mpClass.getDeclaredMethod("notifyVirtualDisplayCreated", int.class),
+                    "projection.virtualDisplay", "displayId");
+        } catch (NoSuchMethodException e) {
+            logW("optional projection.virtualDisplay hook unavailable: " + e);
+        }
     }
 
     /**
@@ -147,15 +160,25 @@ public final class Diagnostics {
                             args = chain.getArgs() == null ? null : chain.getArgs().toArray();
                         } catch (Throwable ignored) {
                         }
-                        log(name + " enter " + describe(thiz, args, argDesc));
+                        boolean noisy = "isCurrentProjection".equals(name)
+                                || "handleForegroundServicesChanged".equals(name);
+                        boolean sampled = !noisy || shouldLogNoisy();
+                        long id = EVENT_ID.incrementAndGet();
+                        long started = SystemClock.elapsedRealtimeNanos();
+                        String detail = describe(thiz, args, argDesc);
+                        if (sampled) logI("event=" + id + " phase=enter op=" + name + " " + detail);
                         Object result;
                         try {
                             result = chain.proceed();
                         } catch (Throwable t) {
-                            logW(name + " threw " + t.getClass().getSimpleName());
+                            logW("event=" + id + " phase=error op=" + name + " " + detail
+                                    + " exception=" + t.getClass().getName() + " message=" + t.getMessage());
                             throw t;
                         }
-                        log(name + " exit result=" + (result == null ? "null" : result.getClass().getSimpleName()));
+                        if (sampled) logI("event=" + id + " phase=exit op=" + name
+                                + " elapsedUs=" + (SystemClock.elapsedRealtimeNanos() - started) / 1000L
+                                + " result=" + resultInfo(result)
+                                + " state=" + projectionState(thiz, args));
                         return result;
                     });
         } catch (Throwable t) {
@@ -163,12 +186,42 @@ public final class Diagnostics {
         }
     }
 
-    /** 限频日志（2 秒窗口内只记一次）。 */
-    private static void log(String msg) {
-        long now = System.currentTimeMillis();
-        if (now - lastLogTs < 2000L) return;
-        lastLogTs = now;
-        logI(msg);
+    private static boolean shouldLogNoisy() {
+        long now = SystemClock.elapsedRealtime();
+        long previous = LAST_NOISY_LOG_MS.get();
+        return now - previous >= 5000L && LAST_NOISY_LOG_MS.compareAndSet(previous, now);
+    }
+
+    private static String resultInfo(Object result) {
+        if (result == null) return "void";
+        if (result instanceof Boolean || result instanceof Number) return String.valueOf(result);
+        return result.getClass().getSimpleName();
+    }
+
+    private static String projectionState(Object thiz, Object[] args) {
+        Object projection = thiz != null && thiz.getClass().getName().endsWith("$MediaProjection")
+                ? thiz : args != null && args.length > 0
+                && args[0] != null && args[0].getClass().getName().endsWith("$MediaProjection")
+                ? args[0] : null;
+        if (projection == null) return "none";
+        return projectionInfo(projection) + " tokenLive=" + (field(projection, "mToken") != null)
+                + " vdId=" + field(projection, "mVirtualDisplayId")
+                + " session=" + sessionInfo(field(projection, "mSession"));
+    }
+
+    private static Object field(Object object, String name) {
+        if (object == null) return null;
+        for (Class<?> c = object.getClass(); c != null; c = c.getSuperclass()) {
+            try {
+                Field f = c.getDeclaredField(name);
+                f.setAccessible(true);
+                return f.get(object);
+            } catch (NoSuchFieldException ignored) {
+            } catch (Throwable ignored) {
+                return null;
+            }
+        }
+        return null;
     }
 
     // ---- LSPosed log() API 为主，android.util.Log 兜底（system_server 中 util.Log 可能不可见） ----
@@ -215,6 +268,10 @@ public final class Diagnostics {
             else if ("type".equals(key)) sb.append("type=").append(a);
             else if ("pid".equals(key)) sb.append("pid=").append(a);
             else if ("types".equals(key)) sb.append("types=").append(a);
+            else if ("displayId".equals(key)) sb.append("displayId=").append(a);
+        }
+        if (thiz != null && thiz.getClass().getName().endsWith("$MediaProjection")) {
+            sb.append(' ').append(projectionInfo(thiz));
         }
         if (thiz != null) {
             sb.append(" svc=").append(thiz.getClass().getSimpleName());
@@ -226,9 +283,8 @@ public final class Diagnostics {
     private static String projectionInfo(Object proj) {
         if (proj == null) return "proj=null";
         try {
-            Field uidF = proj.getClass().getField("uid");
-            Field pkgF = proj.getClass().getField("packageName");
-            return "proj(uid=" + uidF.getInt(proj) + " pkg=" + pkgF.get(proj) + ")";
+            return "proj(id=" + Integer.toHexString(System.identityHashCode(proj))
+                    + " uid=" + field(proj, "uid") + " pkg=" + field(proj, "packageName") + ")";
         } catch (Throwable t) {
             return "proj=(" + proj.getClass().getSimpleName() + ")";
         }
