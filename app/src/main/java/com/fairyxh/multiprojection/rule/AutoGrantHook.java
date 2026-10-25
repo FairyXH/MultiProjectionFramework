@@ -450,19 +450,21 @@ public final class AutoGrantHook {
                 + " session=" + session.getClass().getSimpleName());
     }
 
-    /** 投影是否已带任务选择：弹窗单应用路径由 SystemUI 设置 mTaskId/launchCookie，免弹窗整屏没有。 */
-    private static boolean projectionHasTaskSelection(Object projection) {
-        try {
-            Object taskId = fieldFromChain(projection, "mTaskId");
-            if (taskId instanceof Integer && ((Integer) taskId) != 0) return true;
-        } catch (Throwable ignored) {
+    /** 投影是否已带任务选择：弹窗单应用路径由 SystemUI 设置 mTaskId>0/launchCookie；
+         *  免弹窗整屏路径 mTaskId 保持默认 -1、launchCookie=null。 */
+        private static boolean projectionHasTaskSelection(Object projection) {
+            try {
+                Object taskId = fieldFromChain(projection, "mTaskId");
+                // 反编译确认默认值 -1（未设置），SystemUI 选择目标后设为 >0
+                if (taskId instanceof Integer && ((Integer) taskId) > 0) return true;
+            } catch (Throwable ignored) {
+            }
+            try {
+                if (fieldFromChain(projection, "mLaunchCookie") != null) return true;
+            } catch (Throwable ignored) {
+            }
+            return false;
         }
-        try {
-            if (fieldFromChain(projection, "mLaunchCookie") != null) return true;
-        } catch (Throwable ignored) {
-        }
-        return false;
-    }
 
     /** uid -> 包名（用于记忆单应用目标）。 */
     private static String uidToPkg(int uid) {
