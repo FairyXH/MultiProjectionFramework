@@ -9,6 +9,8 @@
 - 自测 JSON 增加 `verdict`、`projectionAcquired`、`virtualDisplayCreated`、`scopeVerified=false`；结束时先停止投影再延时写报告，使 `onStop` 回调有机会入报告。`scopeVerified=false` 明确当前公共 API 的帧采样不能单独证明整屏/单应用范围。21 个 Java 源文件用 JDK 17 + Android 37.1 + libxposed API 102 手工编译通过；尚未真机执行新版本。
 - **真机 10:18**：以用户提供的 ZhangKey.jks 手工编译/签名同包 v1.6.5-manual，设备内核允许 `adb install -r` 跨签名覆盖，保留原数据。模块 App 内自测 `full` 成功：`virtualDisplayId=4`、1 帧、327/420 非黑样本、`callbackStop=true`，报告位于 `/sdcard/Android/data/com.fairyxh.multiprojection/files/projection-self-test.json`。启动第二个 case 时发现 Android 把 intent 发给顶部旧 Activity 而未重新 `onCreate`，新增 `onNewIntent` 处理；待重建复测。当前 LSPosed 仍 disabled，Hook 未验证。
 - **真机 10:20 基线**：`PROJECT_MEDIA` app-op 原为 allow，导致授权对话框瞬时返回；用 `adb shell appops set com.fairyxh.multiprojection PROJECT_MEDIA default` 重置后，普通 `choice` 显示单应用并进入 Task Picker，选 `MPFw Probe a` 后捕获 1 帧；`fixed_choice` 的下拉列表显示“单个应用 enabled=false”，点击取消后报告记录 `consent_cancelled`。这是未激活 Hook 的基线，不能据此宣称固定整屏已解锁。`scripts/build-manual-apk.ps1` 使用 SDK 37.1/JDK17/libxposed API102 产生同包 APK，签名读取用户提供的 keystore 配置；Gradle 仍受 loopback 错误阻断。
+- LSPosed Manager 实际 UI 显示模块开关蓝色启用，`com.android.systemui` 和 `android` 作用域均勾选；先前数据库读数可能是旧快照。已请用户手动重启，使系统进程加载当前 Hook。重启期间 ADB 暂时无设备。
+- 报告新增 `projection-self-test-summary.json`：汇总 total/capturePass/captureFail/blocked/cancelled/scopeVerified 和各 case 最后一条记录；明细与汇总采用 `AtomicFile` 写入。手工编译通过，待设备重连部署与验证。
 
 - 当前工作区：Windows `D:\Files\Develop\Android\MultiProjectionFramework`，ADB 设备 `3B6F6JE910B4WVXT`（PKG110 / Android 15），已安装模块 v1.6.0；开始时 Git 工作区干净。
 - 发现 v1.6.0 `MultiSessionHook.onStartProjectionLocked` 在平移旧投影时写 `old.mToken=null`，但 `isActiveInTable` 以 `mToken!=null` 判断活跃。此处与“旧投影继续可用”目标冲突，待修复并真机复测。

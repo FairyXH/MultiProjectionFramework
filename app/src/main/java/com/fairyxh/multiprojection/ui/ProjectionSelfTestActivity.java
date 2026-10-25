@@ -22,6 +22,7 @@ import android.os.IBinder;
 import android.os.SystemClock;
 import android.util.DisplayMetrics;
 import android.util.Log;
+import android.util.AtomicFile;
 import android.view.View;
 import android.widget.Button;
 import android.widget.LinearLayout;
@@ -153,7 +154,8 @@ public final class ProjectionSelfTestActivity extends Activity {
 
     private void showReport() {
         String report = Report.read(this);
-        status.setText("报告：" + Report.path(this) + "\n\n" + report);
+        status.setText("汇总：" + Report.summaryPath(this) + "\n" + Report.readSummary(this)
+                + "\n\n明细：" + Report.path(this) + "\n" + report);
     }
 
     private static JSONObject base(String caseName) {
@@ -161,6 +163,7 @@ public final class ProjectionSelfTestActivity extends Activity {
         put(row, "case", caseName);
         put(row, "timeMs", System.currentTimeMillis());
         put(row, "sdk", Build.VERSION.SDK_INT);
+        put(row, "buildVersion", com.fairyxh.multiprojection.BuildConfig.VERSION_NAME);
         return row;
     }
 
@@ -300,19 +303,66 @@ public final class ProjectionSelfTestActivity extends Activity {
             return new File(context.getExternalFilesDir(null), "projection-self-test.json");
         }
 
+        private static File summaryPath(Context context) {
+            return new File(context.getExternalFilesDir(null), "projection-self-test-summary.json");
+        }
+
         private static synchronized void append(Context context, JSONObject row) {
             put(row, "package", context.getPackageName());
             JSONArray array;
             try { array = new JSONArray(read(context)); }
             catch (Throwable ignored) { array = new JSONArray(); }
             array.put(row);
-            try (FileOutputStream out = new FileOutputStream(path(context))) {
-                out.write(array.toString(2).getBytes(StandardCharsets.UTF_8));
+            try {
+                write(path(context), array.toString(2));
+                JSONObject summary = new JSONObject();
+                put(summary, "package", context.getPackageName());
+                put(summary, "generatedAtMs", System.currentTimeMillis());
+                put(summary, "total", array.length());
+                int passed = 0, failed = 0, blocked = 0, cancelled = 0, scopeVerified = 0;
+                JSONObject latestByCase = new JSONObject();
+                for (int i = 0; i < array.length(); i++) {
+                    JSONObject item = array.optJSONObject(i);
+                    if (item == null) continue;
+                    String verdict = item.optString("verdict");
+                    if ("capture_pass".equals(verdict)) passed++;
+                    else if ("capture_fail".equals(verdict)) failed++;
+                    else if ("blocked".equals(verdict)) blocked++;
+                    else if ("cancelled".equals(verdict)) cancelled++;
+                    if (item.optBoolean("scopeVerified")) scopeVerified++;
+                    put(latestByCase, item.optString("case", "unknown"), item);
+                }
+                put(summary, "capturePass", passed);
+                put(summary, "captureFail", failed);
+                put(summary, "blocked", blocked);
+                put(summary, "cancelled", cancelled);
+                put(summary, "scopeVerified", scopeVerified);
+                put(summary, "latestByCase", latestByCase);
+                write(summaryPath(context), summary.toString(2));
             } catch (Throwable t) { Log.e("MPFw-SelfTest", "report write failed", t); }
         }
 
+        private static void write(File file, String data) throws Exception {
+            AtomicFile atomic = new AtomicFile(file);
+            FileOutputStream out = atomic.startWrite();
+            try {
+                out.write(data.getBytes(StandardCharsets.UTF_8));
+                atomic.finishWrite(out);
+            } catch (Exception t) {
+                atomic.failWrite(out);
+                throw t;
+            }
+        }
+
+        private static String readSummary(Context context) {
+            return readFile(summaryPath(context));
+        }
+
         private static String read(Context context) {
-            File file = path(context);
+            return readFile(path(context));
+        }
+
+        private static String readFile(File file) {
             if (!file.isFile()) return "[]";
             try (FileInputStream in = new FileInputStream(file)) {
                 byte[] data = new byte[(int) file.length()];
