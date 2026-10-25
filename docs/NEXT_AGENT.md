@@ -1,5 +1,16 @@
 # NEXT_AGENT.md — Agent 接力文档
 
+## [2026-10-25 14:00] 夸克/搜题酱并行限制确认：采用串行方案（WMS 单 mSession 硬限制）
+
+- **最终结论（日志实证）**：ColorOS WMS `ContentRecordingController` 全局单 `mSession`，同一真实 Display 上两个 App 同时录不同 task（搜题酱→微信 session=content(1) targetUid=10350、夸克→酷安 session=content(1) targetUid=10373）必然互顶：后启动者替换 WMS 会话 → 先启动者取不到帧 → App 主动 stop/重试 → 反复弹窗（用户感知"掉授权"）。反编译确认 `ContentRecorder` 每 Display 单 Surface，Java 层 Hook 无法解决。
+- **用户已确认采用串行方案**：一个 App 截图完再切另一个；单 App（夸克选单应用）实测一切正常。**不再追求"同时双路画面"**。
+- **当前代码状态（夸克场景链路已全部落地并验证）**：
+  - 夸克（无规则）走**原生弹窗**，可自由选整屏/单应用（`f840eef` 回退无条件 grant，仅规则内 App 自动授权；`appops set com.quark.browser PROJECT_MEDIA default` 已清历史授权）
+  - MultiSessionHook：Token 层平移出槽 + `CallbackDelegate.dispatchStop` 过滤（`f6b2ded`），保证串行/授权不互踢、停止隔离
+  - AutoGrantHook：规则内 App 免弹窗 + 单应用 task session 注入（搜题酱等）；免弹窗投影自动回填"记忆目标/当前前台应用"逻辑保留（`f107361`/`788b8ab`/`7fd1aef`，对无规则 App 不再触发，保留无副作用）
+- **验证日志**：`modules_2026-10-25T13:34:06.120973.log`（并行互顶循环完整证据）。
+- **未完成/可选项**：正式测试报告；WMS 层多路 hook（高风险，用户已否决）；scopeVerified 真实画面范围取证（维持 false）。
+
 ## [2026-10-25 11:31] 重启验证通过：停止连带修复生效 + 单客户端回归全过
 
 - **重启后 LSPosed 日志确认 5 hook 全部安装**：`MultiSessionHook installed (5 core hooks)`、`AutoGrantHook installed`、`[Diag] server diagnostics installed`、SystemUI `RangeChoiceHook installed`。
