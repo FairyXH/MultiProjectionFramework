@@ -107,65 +107,85 @@ public final class AutoGrantHook {
         Class<?> projection = Class.forName(PROJECTION_INNER, false, cl);
         Class<?> crs = Class.forName("android.view.ContentRecordingSession", false, cl);
 
-        // 1. hasProjectionPermission(uid, pkg) -> true（命中规则时）=> 自动授权不弹窗
-        final Method hasPerm = binderService.getDeclaredMethod("hasProjectionPermission", int.class, String.class);
-        hasPerm.setAccessible(true);
-        sApi.hook(hasPerm)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                .intercept(chain -> {
-                    Object result = chain.proceed();
-                    try {
-                        Object[] args = chain.getArgs() == null ? null : chain.getArgs().toArray();
-                        int uid = args != null && args.length > 0 && args[0] instanceof Integer
-                                ? (Integer) args[0] : -1;
-                        String pkg = args != null && args.length > 1 ? String.valueOf(args[1]) : null;
-                        android.content.Context ctx = resolveContext(chain);
-                        RulesConfig.Rule rule = ctx == null ? null : RuleStore.findRule(ctx, pkg);
-                        if (rule != null) {
-                            logI("auto-grant hit: uid=" + uid + " pkg=" + pkg
-                                    + " mode=" + modeName(rule.mode) + " ctx=" + (ctx != null));
-                            return Boolean.TRUE;
+    // 1. hasProjectionPermission(uid, pkg) -> true（命中规则时）=> 自动授权不弹窗
+            final Method hasPerm = binderService.getDeclaredMethod("hasProjectionPermission", int.class, String.class);
+            hasPerm.setAccessible(true);
+            sApi.hook(hasPerm)
+                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .intercept(chain -> {
+                        Object result = chain.proceed();
+                        try {
+                            Object[] args = chain.getArgs() == null ? null : chain.getArgs().toArray();
+                            int uid = args != null && args.length > 0 && args[0] instanceof Integer
+                                    ? (Integer) args[0] : -1;
+                            String pkg = args != null && args.length > 1 ? String.valueOf(args[1]) : null;
+                            android.content.Context ctx = resolveContext(chain);
+                            RulesConfig.Rule rule = ctx == null ? null : RuleStore.findRule(ctx, pkg);
+                            if (rule != null) {
+                                if (!isRuleReady(rule)) {
+                                    // 单应用目标不在前台/不可解析：不确定时不自动授权，回退原生授权窗，
+                                    // 禁止 auto-grant 后落成整屏录制（截屏范围泄露到全局）。
+                                    logI("single-app target not ready, fallback to native dialog: uid=" + uid
+                                            + " pkg=" + pkg + " mode=" + modeName(rule.mode)
+                                            + " target=" + RulesConfig.effectiveTargetPkg(rule));
+                                    return Boolean.FALSE;
+                                }
+                                logI("auto-grant hit: uid=" + uid + " pkg=" + pkg
+                                        + " mode=" + modeName(rule.mode) + " ctx=" + (ctx != null));
+                                return Boolean.TRUE;
+                            }
+                            logThrottled("hasProjectionPermission check: uid=" + uid + " pkg=" + pkg
+                                    + " ctx=" + (ctx != null) + " rule=" + (rule != null));
+                            return result;
+                        } catch (Throwable t) {
+                            logW("hasProjectionPermission handler failed: " + t);
+                            return result;
                         }
-                        logThrottled("hasProjectionPermission check: uid=" + uid + " pkg=" + pkg
-                                + " ctx=" + (ctx != null) + " rule=" + (rule != null));
-                        return result;
-                    } catch (Throwable t) {
-                        logW("hasProjectionPermission handler failed: " + t);
-                        return result;
-                    }
-                });
+                    });
 
-        // 2. createProjectionInternal 返回后：规则命中则持久化授权 + 预置 ContentRecordingSession
-        //    （整屏 createDisplaySession / 单应用 createTaskSession）
-        final Method create = serverCls.getDeclaredMethod("createProjectionInternal",
-                int.class, String.class, int.class, boolean.class, UserHandle.class);
-        create.setAccessible(true);
-        sApi.hook(create)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                .intercept(chain -> {
-                    Object result = chain.proceed();
-                    try {
-                        Object[] args = chain.getArgs() == null ? null : chain.getArgs().toArray();
-                        int uid = args != null && args.length > 0 && args[0] instanceof Integer
-                                ? (Integer) args[0] : -1;
-                        String pkg = args != null && args.length > 1 ? String.valueOf(args[1]) : null;
-                        android.content.Context ctx = resolveContext(chain);
-                        RulesConfig.Rule rule = ctx == null ? null : RuleStore.findRule(ctx, pkg);
-                        if (result != null && rule != null) {
-                            // 规则内 App 才补 AppOps 持久化（等效整屏弹窗授权语义），
-                            // 保证 hasProjectionPermission 后续免弹窗直达。
-                            grantProjectMediaAppOp(chain, ctx, uid, pkg);
-                            // 为命中规则投影预置 ContentRecordingSession：
-                            // 整屏 -> createDisplaySession(0)；单应用 -> createTaskSession(targetPkg)
-                            // 免弹窗分支创建的投影 mSession 为 null，VD 创建会失败 -> 规则内 App 重试
-                            injectContentSession(result, projection, crs, rule);
+            // 2. createProjectionInternal 返回后：规则命中则持久化授权 + 预置 ContentRecordingSession
+            //    （整屏 createDisplaySession / 单应用 createTaskSession）
+            final Method create = serverCls.getDeclaredMethod("createProjectionInternal",
+                    int.class, String.class, int.class, boolean.class, UserHandle.class);
+            create.setAccessible(true);
+            sApi.hook(create)
+                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .intercept(chain -> {
+                        Object result = chain.proceed();
+                        try {
+                            Object[] args = chain.getArgs() == null ? null : chain.getArgs().toArray();
+                            int uid = args != null && args.length > 0 && args[0] instanceof Integer
+                                    ? (Integer) args[0] : -1;
+                            String pkg = args != null && args.length > 1 ? String.valueOf(args[1]) : null;
+                            android.content.Context ctx = resolveContext(chain);
+                            RulesConfig.Rule rule = ctx == null ? null : RuleStore.findRule(ctx, pkg);
+                            if (result != null && rule != null) {
+                                if (!isRuleReady(rule)) {
+                                    // 竞态保护：授权瞬间单应用目标已不在前台 -> 立即停掉投影，
+                                    // 禁止 mSession 为 null 时落成整屏录制。
+                                    logW("single-app target lost after grant, stop projection to avoid "
+                                            + "global leak: pkg=" + pkg);
+                                    try {
+                                        result.getClass().getDeclaredMethod("stop").invoke(result);
+                                    } catch (Throwable t) {
+                                        logW("stop projection fallback failed: " + t);
+                                    }
+                                    return result;
+                                }
+                                // 规则内 App 才补 AppOps 持久化（等效整屏弹窗授权语义），
+                                // 保证 hasProjectionPermission 后续免弹窗直达。
+                                grantProjectMediaAppOp(chain, ctx, uid, pkg);
+                                // 为命中规则投影预置 ContentRecordingSession：
+                                // 整屏 -> createDisplaySession(0)；单应用 -> createTaskSession(targetPkg)
+                                // 免弹窗分支创建的投影 mSession 为 null，VD 创建会失败 -> 规则内 App 重试
+                                injectContentSession(result, projection, crs, rule);
+                            }
+                            return result;
+                        } catch (Throwable t) {
+                            logW("createProjectionInternal handler failed: " + t);
+                            return result;
                         }
-                        return result;
-                    } catch (Throwable t) {
-                        logW("createProjectionInternal handler failed: " + t);
-                        return result;
-                    }
-                });
+                    });
 
         // 3. getProjectionInternal：不再 hook、不再缓存兜底。
         //    【重要】此前诊断版加了"缓存兜底"，导致 SystemUI createOrReuseProjection
@@ -445,6 +465,17 @@ public final class AutoGrantHook {
         } catch (Throwable t) {
             return null;
         }
+    }
+
+    /**
+     * 单应用规则要求目标在前台可解析；整屏规则永远就绪。目标缺失/不可解析时
+     * 视为“不确定”，回退原生授权窗，禁止 auto-grant 落成整屏录制。
+     */
+    private static boolean isRuleReady(RulesConfig.Rule rule) {
+        if (rule.mode == RulesConfig.MODE_FULL_SCREEN) return true;
+        String target = RulesConfig.effectiveTargetPkg(rule);
+        if (target == null || target.isEmpty()) return false;
+        return findForegroundTask(target) != null;
     }
 
     private static Object findForegroundTask(String targetPkg) {

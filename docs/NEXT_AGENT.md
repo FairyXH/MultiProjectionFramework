@@ -615,3 +615,25 @@ export GRADLE_USER_HOME=/opt/gradle-home
 - 启动 RootCheck 通过（root 已授）→ 无弹窗。
 - ⏳ 重启后 Hook（RuleStore）才读 /data/system（当前 system_server 仍跑旧构建读 /data/misc；
   已双写 /data/misc 过渡）。
+
+## [2026-10-25] 修复：单应用规则不确定时禁止整屏泄露，回退原生授权窗
+
+### 用户反馈
+配置“大学搜题酱 → 单应用 → 微信”后，在桌面直接点悬浮窗，搜题酱崩溃，
+且截屏范围泄露到全局。要求：不确定时禁止漏全局，直接弹原本的授权窗。
+
+### 实况
+- /data/system/mpfw/rules.json 已是 `{"appPkg":"com.zmzx.college.search","mode":2,"targetPkg":"com.tencent.mm"}`。
+- 该真机 **未安装微信**（`pm list packages | grep com.tencent.mm` → 空）→ 目标永远无法解析。
+
+### 修复（AutoGrantHook.java）
+- `hasProjectionPermission`：单应用规则且目标不可解析（target 为空 / `findForegroundTask` 无命中）
+  → 返回 FALSE，回退原生授权窗（不确定即弹窗，禁止 auto-grant 后落成整屏录制）。
+- `createProjectionInternal`：竞态保护——授权瞬间目标丢失 → 立即 `stop()` 该投影，防止整屏泄露。
+- `isRuleReady()`：整屏规则恒就绪；单应用要求目标非空且在前台可解析。
+
+### 过渡与验证
+- 已装新包；/data/misc 置 `[]`（旧运行 hook 读到空规则 → 立即恢复原生弹窗，不再整屏自动授权）。
+- ⏳ 重启后新 hook 读 /data/system：桌面触发搜题酱 → 应见日志
+  `single-app target not ready, fallback to native dialog` + 原生授权窗；
+  微信安装并前台时 → 应见 `auto-grant hit` + `injected content session: target=com.tencent.mm`。
