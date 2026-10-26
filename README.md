@@ -1,48 +1,38 @@
 # MultiProjection Framework
 
-Android 15 / ColorOS 15 多路 MediaProjection 会话框架（LSPosed 模块）。
+面向 LSPosed 的 MediaProjection 规则模块。它在系统框架与 SystemUI 中工作，让指定应用按规则取得录屏授权，并选择整屏、申请方自身任务或指定应用任务作为录制源。没有命中规则的应用仍走系统授权流程。
 
-## 特性
-- 多个 App 可同时拥有独立的 MediaProjection 授权 Token、录制目标、VirtualDisplay/Surface、Callback、停止生命周期。
-- 保留系统授权弹窗与一次性 Token 语义；用户每次可自行选择「整个屏幕」或「单个应用」。
-- 作用域**仅** `android`（system_server）与 `com.android.systemui`，绝不注入第三方 App。
-- 基于 libxposed API 102（`io.github.libxposed:api:102.0.0`），纯 Java。
+## 功能
 
-## 开发环境
-见 `docs/ENVIRONMENT.md`（构建命令、工具链、aapt2 wrapper 等）。
+- **规则管理**：在模块 App 中选择申请方和录制目标，添加、编辑、删除规则；应用选择器支持搜索已安装应用。
+- **录制范围**：整屏、单应用自身、单应用指定目标。单应用录制使用任务镜像，避免把其他应用的小窗或状态栏混入录制画面。
+- **后台目标策略**：目标不可见时，可临时切回目标任务，也可取消本次截图。临时切回后可按全局默认或单条规则设置是否返回原位置及返回延时，延时允许 0 毫秒。
+- **多会话与稳定性**：多个申请方的投屏会话独立管理；仅在规则内、已授权且投屏活动期间保护申请方进程。对静止的自定义目标画面，定期重建任务镜像以维持帧输出。
+- **范围选择**：SystemUI 授权界面可提供整屏和单应用选项。具体可用性取决于设备系统实现。
 
-## 文档索引
-| 文档 | 说明 |
-|---|---|
-| `docs/VERIFICATION.md` | 完整验证流程（构建 → 安装 → 功能 → 回归） |
-| `docs/ADAPTATION.md` | 新设备适配指南（如何迁移到其他机型/系统） |
-| `docs/DETECTION_SURFACE.md` | 录制范围对 App 的检测面分析（单应用是否可被感知） |
-| `docs/ARCHITECTURE.md` | 端到端架构 |
-| `docs/HOOK_POINTS.md` | 已确认的 Hook 点 |
-| `docs/PROGRESS.md` | 阶段进度 |
-| `docs/NEXT_AGENT.md` | Agent 接力文档 |
+作用域仅为 `system`（system_server）和 `com.android.systemui`，不向第三方应用进程注入代码。当前实机验证平台为 OnePlus PKG110、Android 15 / ColorOS 15、libxposed API 102。其他 ROM 需要按 [适配文档](docs/ADAPTATION.md)核对 Hook 点。
 
-## 版本机制
-版本由 `buildSrc/GitVersion.java` 基于 Git 提交次数自动计算（无需手动维护）：
-- `versionCode` = Git 提交次数（与 `version.properties` 历史最高取 max，不回退）
-- `versionName` 从 1.0.0 开始，每一位满 10 进位
-- 无 Git 环境时基于 `version.properties` +1
+## 使用
 
-## 构建
-```bash
-cd /home/projects/MultiProjectionFramework
-source /opt/android-env.sh
-export GRADLE_USER_HOME=/opt/gradle-home
-/opt/gradle-9.3.1/bin/gradle :app:assembleRelease \
-  --console=plain --no-daemon \
-  --init-script /opt/gradle-init.gradle \
-  -Pandroid.aapt2FromMavenOverride=/opt/aapt2wrap/aapt2
-```
-产物：`app/build/outputs/apk/release/app-release.apk`。
+1. 安装签名 APK，在 LSPosed 中启用模块并勾选系统框架及 SystemUI，手动重启设备。
+2. 打开模块 App，进入「规则」，为发起录屏的应用添加规则。自定义目标规则需选择目标应用。
+3. 在「设置」选择后台目标策略、自动返回默认值和延时；单条规则的返回设置可覆盖默认值。
+4. 由申请方正常发起截图或录屏。规则同步后立即生效；更新 Hook 代码或首次启用模块需要重启。
 
-## 安装与启用（高风险，需用户批准后执行）
-1. `pm install -r <apk>` 安装模块。
-2. LSPosed/Vector 中启用模块，作用域勾选 `Android 系统框架` 与 `SystemUI`。
-3. 重启（由用户手动执行）。
+自动授权会跳过规则命中应用的系统授权弹窗，请只为需要此行为的应用添加规则。单应用目标任务不存在时，本次录制会失败，不会退回整屏。后台临时切回和自动返回涉及任务切换；是否取得有效画面还取决于申请方的截帧时机。
 
-> 仅在你自己拥有/授权的设备上使用。任何 system_server 级 Hook 都有 bootloop 风险，务必先阅读 `docs/RISKS_AND_RECOVERY.md`。
+## 构建与发布
+
+Windows 构建环境：JDK 17、Android SDK 37.1 / build-tools 37.0.0、Gradle Wrapper。发布包使用 `D:\Files\Develop\Android\keystore\ZhangKey.jks` 签名，密钥信息保存在同目录的 `Key信息.txt`，**密钥和口令不进入仓库**。运行 `scripts/build-release.ps1`；脚本从本机密钥目录读取签名配置，构建 release，并在 `artifacts/release/` 保存 APK 和 SHA-256。完整步骤见 [环境与构建](docs/ENVIRONMENT.md)。
+
+版本号由 [GitVersion](buildSrc/src/main/java/GitVersion.java) 按提交次数计算，并与 `version.properties` 的历史上限取较大值。发布前先提交代码和文档，再构建发布包。
+
+## 验证与文档
+
+- [发布验证](docs/VERIFICATION.md)：安装、规则、静止画面、并发投屏、日志检查。
+- [当前进度](docs/PROGRESS.md)：实机结果和剩余适配边界。
+- [进程保护](docs/PROCESS_PROTECTION.md)：生效条件和释放时机。
+- [恢复方案](docs/RISKS_AND_RECOVERY.md)：系统作用域异常时的处理。
+- [架构与 Hook 点](docs/ARCHITECTURE.md)、[会话模型](docs/SESSION_MODEL.md)、[适配](docs/ADAPTATION.md)：实现与早期系统分析。
+
+`docs/EXTRACTION.md` 等逆向记录描述当时的固件快照，不能替代当前运行状态。遇到冲突，以当前设备日志和代码为准。
