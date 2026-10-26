@@ -174,7 +174,7 @@ public final class RulesTab {
         }
         String extra = r.mode == RulesConfig.MODE_SINGLE_TARGET
                 ? (r.targetPkg == null ? "" : " → " + r.targetPkg) : "";
-        String returnLabel = r.mode == RulesConfig.MODE_SINGLE_SELF
+        String returnLabel = r.mode != RulesConfig.MODE_FULL_SCREEN
                 ? " · 返回：" + returnLabelOf(r.autoReturn)
                 + " · 延时：" + (r.autoReturnDelayMs < 0
                 ? "继承全局" : r.autoReturnDelayMs + " ms") : "";
@@ -233,7 +233,7 @@ public final class RulesTab {
                         targetInput.setVisibility(mode[0] == RulesConfig.MODE_SINGLE_TARGET
                                 ? View.VISIBLE : View.GONE);
                         chooseTarget.setVisibility(targetInput.getVisibility());
-                        returnBtn.setVisibility(mode[0] == RulesConfig.MODE_SINGLE_SELF
+                        returnBtn.setVisibility(mode[0] != RulesConfig.MODE_FULL_SCREEN
                                 ? View.VISIBLE : View.GONE);
                         delayInput.setVisibility(returnBtn.getVisibility());
                         d.dismiss();
@@ -264,7 +264,7 @@ public final class RulesTab {
             iOSStyle.showDialog(picker);
         });
         form.addView(returnBtn);
-        returnBtn.setVisibility(mode[0] == RulesConfig.MODE_SINGLE_SELF ? View.VISIBLE : View.GONE);
+        returnBtn.setVisibility(mode[0] != RulesConfig.MODE_FULL_SCREEN ? View.VISIBLE : View.GONE);
 
         delayInput.setHint("返回延时（毫秒；留空继承全局，0 立即返回）");
         delayInput.setSingleLine(true);
@@ -307,7 +307,7 @@ public final class RulesTab {
                         }
                     }
                     int delayMs = -1;
-                    if (mode[0] == RulesConfig.MODE_SINGLE_SELF) {
+                    if (mode[0] != RulesConfig.MODE_FULL_SCREEN) {
                         String rawDelay = delayInput.getText().toString().trim();
                         if (!rawDelay.isEmpty()) {
                             try {
@@ -319,7 +319,7 @@ public final class RulesTab {
                         }
                     }
                     all.add(new RulesConfig.Rule(pkg, mode[0], target,
-                            mode[0] == RulesConfig.MODE_SINGLE_SELF
+                            mode[0] != RulesConfig.MODE_FULL_SCREEN
                                     ? autoReturn[0] : RulesConfig.AUTO_RETURN_INHERIT,
                             delayMs));
                     if (persistRules(all)) {

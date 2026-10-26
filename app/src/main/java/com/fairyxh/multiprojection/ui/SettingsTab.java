@@ -41,7 +41,7 @@ public final class SettingsTab {
         root.addView(returnCard);
         refreshAutoReturn();
         root.addView(iOSStyle.note(context,
-                "仅适用于后台切回的“单应用-自身”规则。延时从录制画面建立后开始；0 毫秒表示立即尝试返回，可能来不及取得画面。单条规则可以覆盖默认值。"));
+                "适用于后台切回的单应用规则（自身或自定义目标）。延时从录制画面建立后开始；0 毫秒表示立即尝试返回，可能来不及取得画面。单条规则可以覆盖默认值。"));
 
         root.addView(iOSStyle.sectionTitle(context, "外观"));
         LinearLayout appearance = iOSStyle.card(context);

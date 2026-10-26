@@ -47,7 +47,7 @@ public final class RulesConfig {
         public final int mode;
         /** 单应用-自定义模式下要录制的目标包名；其他模式为 null。 */
         public final String targetPkg;
-        /** Whether an invisible self task returns to the previous task after capture starts. */
+        /** Whether a raised single-app target returns to the previous task after capture starts. */
         public final int autoReturn;
         /** Return delay in milliseconds, or -1 to inherit the global default. */
         public final int autoReturnDelayMs;

@@ -51,7 +51,7 @@ public final class AutoGrantHook {
     /** 已注入 task 会话的投影（弱引用），consent 最终化时据此保留单应用范围。 */
     private static final java.util.Map<Object, Object> sInjectedTaskSessions =
             java.util.Collections.synchronizedMap(new java.util.WeakHashMap<Object, Object>());
-    /** 后台自身任务临时置前的投影与原前台任务。 */
+    /** 后台录制目标临时置前的投影与原前台任务。 */
     private static final java.util.Map<Object, ReturnTarget> sRaisedTasks =
             java.util.Collections.synchronizedMap(new java.util.WeakHashMap<Object, ReturnTarget>());
     private static final class ReturnTarget {
