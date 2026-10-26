@@ -1,5 +1,7 @@
 # ARCHITECTURE.md — ColorOS 15 MediaProjection 端到端架构（本机反编译确认）
 
+> **当前实现说明（2026-10-26）**：下文主体是 2026-10-11 固件反编译所得的原生系统基线，不是当前模块能力清单。模块已在 `system_server` 安装 `MultiSessionHook`、`AutoGrantHook`、`ProjectionProcessProtection` 和 `TaskFrameHeartbeat`，在 SystemUI 安装录制范围增强。规则自动授权、任务范围录制、多会话并存和静止自定义目标重复截图已在目标设备验证。原生系统“全局单会话”是改造前约束，不代表模块仍只能串行录制。发布状态见 [PROGRESS.md](PROGRESS.md)。
+
 > 全部结论来自本机提取的反编译源码（`jadx/`），标注 `✅ 本机确认` / `🔶 AOSP 推测`。
 
 ## 0. 总体架构（ColorOS 定制）

@@ -1,5 +1,7 @@
 # 阶段 4：可验证实现方案设计
 
+> **历史设计（2026-10-11）**：这是最初的施工蓝图，阶段编号、默认开关和“需批准/待实现”描述已不对应当前发布。实际 Hook 已落地，当前功能与验证结果见 [PROGRESS.md](PROGRESS.md)，发布流程见 [VERIFICATION.md](VERIFICATION.md)。保留本文件用于解释原生系统限制和设计演进。
+
 > 基于阶段 2/3 的**本机反编译证据**（`docs/HOOK_POINTS.md`、`docs/ARCHITECTURE.md`、`docs/SESSION_MODEL.md`）。
 > 此方案是阶段 5–7 的施工蓝图，执行前需用户批准。
 
