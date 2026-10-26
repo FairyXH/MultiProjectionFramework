@@ -528,6 +528,24 @@ public final class MultiSessionHook {
         }
     }
 
+    static boolean stopProjectionForDisplay(int displayId) {
+        for (Object projection : sTable.values()) {
+            if (!Integer.valueOf(displayId).equals(readField(projection, "mVirtualDisplayId"))) {
+                continue;
+            }
+            try {
+                projection.getClass().getMethod("stop").invoke(projection);
+                logI("stopped projection for display: pkg=" + pkgOf(projection)
+                        + " displayId=" + displayId);
+            } catch (Throwable t) {
+                logW("failed to stop projection for display: displayId=" + displayId
+                        + " error=" + t);
+            }
+            return true;
+        }
+        return false;
+    }
+
     private static void retirePreviousFromSameApp(Object incoming) {
         String pkg = pkgOf(incoming);
         Object uid = readField(incoming, "uid");
