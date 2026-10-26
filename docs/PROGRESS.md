@@ -1,42 +1,30 @@
-# MultiProjection Framework — 进度与接力文档
+# 当前进度
 
-## 项目
-- 仓库：`/home/projects/MultiProjectionFramework`（git 已 clone 自 Jordan231111/lsposed-universal-template）
-- 包名：`com.fairyxh.multiprojection`，应用名：MultiProjection Framework
-- 模板：libxposed API 102（`io.github.libxposed:api:102.0.0` compileOnly），纯 Java 裁剪（无 native/shadowhook）
-- 作用域：`android`（system_server）+ `com.android.systemui`（scope.list 已配置）
+更新：2026-10-26。此文档记录当前可运行实现；早期阶段计划见 Git 历史。
 
-## 当前进度（2026-10-11 16:30）
-| 阶段 | 状态 |
+## 已实现
+
+| 功能 | 当前状态 |
 |---|---|
-| 阶段 0 环境自检 | ✅ 完成：设备信息、root、LSPosed、JDK21、Gradle 9.3.1、SDK、jadx 1.5.3 就绪；纯 Java 裁剪完成；`assembleDebug` 构建成功 |
-| 阶段 1 提取系统文件 | ✅ 完成：services.jar/framework.jar/oplus-services.jar/oplus-framework.jar/SystemUI.apk 完整 DEX 提取 + SHA-256 记录（见 EXTRACTION.md） |
-| 阶段 2 JADX 反编译 | ✅ 关键类已单类反编译：MediaProjectionManagerService（完整1272行）、MediaProjectionConfig、ContentRecordingSession、ContentRecorder、ContentRecordingController、SystemUI 授权链（PermissionActivity/ServiceHelper/DialogDelegate/BaseDelegate/ScreenShareOption/AppSelector） |
-| 阶段 3 调用链追踪 | ✅ 端到端链路 A/B/C/D 已追踪，写入 ARCHITECTURE.md + SESSION_MODEL.md |
-| 阶段 4 方案设计 | ⏳ 进行中（多会话改造受 ContentRecordingController 全局单会话限制） |
-| 阶段 5 只读诊断模块 | ✅ 编码+构建+安装+启用完成；**待用户手动重启验证日志** |
-| 阶段 6 SystemUI 范围选择 | ⏳ 未开始（Hook 点已明确：createOptionList 解除禁用） |
-| 阶段 7 多会话系统服务 | ⏳ 未开始（高风险需批准） |
-| 阶段 8 测试矩阵 | ⏳ 未开始 |
-| 阶段 9 交付 | ⏳ 未开始 |
+| 规则自动授权 | 已实现；未命中规则时保留系统授权流程 |
+| 录制范围 | 整屏、申请方自身任务、指定目标任务 |
+| 规则管理 | 添加、编辑、删除，已安装应用搜索选择 |
+| 后台目标策略 | 临时切回目标或取消截图；目标任务不存在时取消 |
+| 返回原位置 | 全局默认与单规则覆盖，延时支持 0 毫秒 |
+| 会话隔离 | 多个申请方独立管理投屏生命周期；目标设备上做过并存验证 |
+| 进程保护 | 规则内、已授权且投屏活动期间生效，停止后解除 |
+| 静止画面刷新 | 自定义目标录制时定期重建任务镜像 |
 
-## 关键技术决策（已确认）
-1. 纯 Java 裁剪模板（移除 ShadowHook/native/EngineDetector），不装 NDK/CMake。
-2. 构建降级：AGP 9.1.1 + Gradle 9.3.1（与 ZhangSystemDex 同款已验证），compileSdk 37.1。
-3. 无 adb：root shell 传输文件；APK 安装用 `pm install`；日志读 logcat。
-4. 重启需用户手动执行，Agent 绝不擅自 reboot。
+## 实机验证
 
-## 已验证结论
-- 宿主 aarch64，AGP 的 x86_64 aapt2 必须经 `/opt/aapt2wrap/aapt2`（qemu wrapper）运行，否则 `processDebugResources` 失败。
-- `/opt/aapt2-qemu/aapt2` 已失效（硬编码 ZSD 旧缓存路径），勿用。
-- jadx 1.5.3 官方包在 `/opt/jadx`，CLI 可用。
-- 手机端 LSPosed 运行中，Manager 2.1.0-it；SystemUI 位于 /system_ext/priv-app。
+设备：OnePlus PKG110，Android 15 / ColorOS 15，LSPosed/libxposed API 102。用户于 2026-10-26 手动重启并确认：夸克规则录制微信时，即使微信画面保持静止，连续截图均成功；与搜题酱同时运行时亦未复现失败。夸克和微信只是测试应用，规则实现按包名与任务动态查找。
 
-## 下一步（按序）
-1. 阶段 1：用 root shell 提取 SystemUI.apk + /system/framework 相关 JAR + odex/vdex/oat，记录 SHA-256 到 `docs/EXTRACTION.md`。
-2. 阶段 2：jadx 分批反编译，检索 MediaProjection 相关类，产出 `docs/HOOK_POINTS.md`。
+重启后的 LSPosed 日志显示 `frame heartbeat started` 和 `task mirror refresh active`，在已检查的测试片段中没有本模块的心跳停止错误。日志不能单独证明截图内容正确，画面结果以用户实际截图验证为准。PureShot 不会完整捕获悬浮窗和状态栏，不能用于判定单应用录制范围。
 
-## 风险与提醒
-- 阶段 5/7 启用 system_server 注入前必须单独征求用户批准；说明 bootloop 风险与恢复方案。
-- 任何需要重启的节点：停止会话，请用户手动重启，不擅自 reboot。
-- 长任务请定期更新本文档与 NEXT_AGENT.md。
+## 发布边界
+
+- 当前验证覆盖目标 ColorOS 固件；其他 Android 版本和厂商 ROM 的私有类/字段可能不同，须按 [适配指南](ADAPTATION.md)逐项确认。
+- 目标任务不存在时，单应用规则不会退回整屏。后台目标能否及时出帧取决于系统任务状态与申请方截图时机。
+- 更新 APK 后，模块 App 界面立即更新；system_server 与 SystemUI 的 Hook 代码需要用户手动重启后生效。
+
+发布流程和回归项见 [VERIFICATION.md](VERIFICATION.md)，实现细节见 [ARCHITECTURE.md](ARCHITECTURE.md)。
