@@ -195,7 +195,10 @@ public final class AutoGrantHook {
                             sLastAutoGrantProjection = result;
                                 // 规则内 App 才补 AppOps 持久化（等效整屏弹窗授权语义），
                                 // 保证 hasProjectionPermission 后续免弹窗直达。
-                                grantProjectMediaAppOp(chain, ctx, uid, pkg);
+                                boolean authorized = grantProjectMediaAppOp(chain, ctx, uid, pkg);
+                                if (authorized) {
+                                    ProjectionProcessProtection.onProjectionCreated(result, pkg, uid);
+                                }
                                 // 为命中规则投影预置 ContentRecordingSession：
                                 // 整屏 -> createDisplaySession(0)；单应用 -> createTaskSession(targetPkg)
                                 // 免弹窗分支创建的投影 mSession 为 null，VD 创建会失败 -> 规则内 App 重试
@@ -263,10 +266,13 @@ public final class AutoGrantHook {
                         } catch (Throwable t) {
                             logI("projection.stop: pkg=" + pkgOfProjection(thiz) + " (state read fail: " + t + ")");
                         }
-                        Object result = chain.proceed();
-                        ReturnTarget returnTarget = sRaisedTasks.remove(thiz);
-                        if (returnTarget != null) restoreOriginalTaskIfCaptureStillFront(returnTarget);
-                        return result;
+                        try {
+                            return chain.proceed();
+                        } finally {
+                            ProjectionProcessProtection.onProjectionStopped(thiz);
+                            ReturnTarget returnTarget = sRaisedTasks.remove(thiz);
+                            if (returnTarget != null) restoreOriginalTaskIfCaptureStillFront(returnTarget);
+                        }
                     });
         } catch (Throwable t) {
             logW("hook MediaProjection.stop failed: " + t);
@@ -700,8 +706,8 @@ public final class AutoGrantHook {
      * <p>优先从 createProjectionInternal 的 this 反射取 MediaProjectionManagerService.mAppOps
      * （反编译确认字段存在且直接用 setMode），避免 Context.getSystemService 的权限边界。</p>
      */
-    private static void grantProjectMediaAppOp(Object chainObj, android.content.Context ctx, int uid, String pkg) {
-        if (pkg == null || uid < 0) return;
+    private static boolean grantProjectMediaAppOp(Object chainObj, android.content.Context ctx, int uid, String pkg) {
+        if (pkg == null || uid < 0) return false;
         try {
             Object svc = outerServiceFromChain(chainObj);
             if (svc == null && ctx != null) {
@@ -709,20 +715,20 @@ public final class AutoGrantHook {
             }
             if (svc == null) {
                 logW("grantProjectMediaAppOp: no service instance");
-                return;
+                return false;
             }
             Object appOps = fieldFromChain(svc, "mAppOps");
             if (appOps == null) {
                 // 兜底：Context.getSystemService
                 if (ctx == null) {
                     logW("grantProjectMediaAppOp: no appOps, no ctx");
-                    return;
+                    return false;
                 }
                 appOps = ctx.getSystemService(android.app.AppOpsManager.class);
             }
             if (appOps == null) {
                 logW("grantProjectMediaAppOp: appOps null");
-                return;
+                return false;
             }
             // 【关键】必须 clearCallingIdentity：
             // hook 回调里 Binder.getCallingUid() 泄漏为 SystemUI(如10216)，
@@ -735,12 +741,14 @@ public final class AutoGrantHook {
                                 int.class, int.class, String.class, int.class)
                         .invoke(appOps, 46, uid, pkg, 0);
                 logI("granted PROJECT_MEDIA AppOps: uid=" + uid + " pkg=" + pkg);
+                return true;
             } finally {
                 android.os.Binder.restoreCallingIdentity(identity);
             }
         } catch (Throwable t) {
             logW("grantProjectMediaAppOp failed: " + t + " cause=" + t.getCause());
         }
+        return false;
     }
 
     /** 从 hook chain 的 this 解析外层 MediaProjectionManagerService 实例。 */
@@ -1036,6 +1044,7 @@ public final class AutoGrantHook {
                     for (Object task : tasks) {
                         int id = taskId(task);
                         if (id < 0 || id == captureTaskId) continue;
+                        if (!Boolean.TRUE.equals(taskVisible(task))) continue;
                         Object top = topActivity(task);
                         Object base = baseActivity(task);
                         String pkg = topActivityPackage(top != null ? top : base);
@@ -1068,6 +1077,16 @@ public final class AutoGrantHook {
                     if (activityType == 2) {
                         logI("record previous HOME root task");
                         return new ReturnTarget(captureTaskId, -1, true);
+                    }
+                    int focusedId = taskId(focused);
+                    Object focusedTop = topActivity(focused);
+                    String focusedPkg = topActivityPackage(focusedTop);
+                    if (focusedId >= 0 && focusedId != captureTaskId
+                            && focusedPkg != null && !focusedPkg.equals(capturePkg)
+                            && !"com.android.systemui".equals(focusedPkg)) {
+                        logI("record previous focused task: pkg=" + focusedPkg
+                                + " taskId=" + focusedId);
+                        return new ReturnTarget(captureTaskId, focusedId, false);
                     }
                     break;
                 }

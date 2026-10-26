@@ -8,14 +8,17 @@ import android.util.Log;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.nio.ByteBuffer;
+import java.util.HashMap;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.List;
 import java.util.Set;
+import java.util.WeakHashMap;
 
 import io.github.libxposed.api.XposedInterface;
 
-/** Protects rule-owned recording apps that currently hold PROJECT_MEDIA AppOps. */
+/** Protects authorized rule apps only while their projection is active. */
 public final class ProjectionProcessProtection {
     private static final String TAG = "MPFw-ProcessProtect";
     private static final int PROJECT_MEDIA_OP = 46;
@@ -23,10 +26,35 @@ public final class ProjectionProcessProtection {
     private static final long REFRESH_MS = 5000L;
     private static volatile Set<Integer> protectedUids = Collections.emptySet();
     private static volatile Set<String> protectedPackages = Collections.emptySet();
+    private static final Map<Object, Capture> activeProjections = new WeakHashMap<>();
+    private static final Map<Integer, RequestedAdj> adjustedPids = new HashMap<>();
+    private static volatile Set<Integer> activeUids = Collections.emptySet();
+    private static volatile Set<String> activePackages = Collections.emptySet();
     private static volatile long lastRefresh;
     private static volatile boolean installed;
     private static volatile Context systemContext;
     private static volatile XposedInterface hookApi;
+    private static volatile Class<?> processListClass;
+
+    private static final class Capture {
+        final String pkg;
+        final int uid;
+
+        Capture(String pkg, int uid) {
+            this.pkg = pkg;
+            this.uid = uid;
+        }
+    }
+
+    private static final class RequestedAdj {
+        final int uid;
+        final int adj;
+
+        RequestedAdj(int uid, int adj) {
+            this.uid = uid;
+            this.adj = adj;
+        }
+    }
 
     private ProjectionProcessProtection() {}
 
@@ -37,6 +65,7 @@ public final class ProjectionProcessProtection {
         try {
             Class<?> ams = Class.forName("com.android.server.am.ActivityManagerService", false, cl);
             Class<?> processList = Class.forName("com.android.server.am.ProcessList", false, cl);
+            processListClass = processList;
             for (Method method : ams.getDeclaredMethods()) {
                 if (!Modifier.isPublic(method.getModifiers()) || method.getReturnType() != Void.TYPE
                         || !("forceStopPackage".equals(method.getName())
@@ -90,17 +119,55 @@ public final class ProjectionProcessProtection {
         refresh(context);
     }
 
+    public static void onProjectionCreated(Object projection, String pkg, int uid) {
+        if (projection == null || pkg == null || uid < 0) return;
+        Context context = systemContext;
+        if (context != null) refresh(context);
+        if (!protectedPackages.contains(pkg) || !protectedUids.contains(uid)) return;
+        synchronized (activeProjections) {
+            activeProjections.put(projection, new Capture(pkg, uid));
+            rebuildActiveSets();
+        }
+        log(Log.INFO, "projection protection started: pkg=" + pkg + " uid=" + uid);
+    }
+
+    public static void onProjectionStopped(Object projection) {
+        Capture removed;
+        Set<Integer> noLongerActive = new HashSet<>();
+        synchronized (activeProjections) {
+            Set<Integer> before = activeUids;
+            removed = activeProjections.remove(projection);
+            if (removed == null) return;
+            rebuildActiveSets();
+            noLongerActive.addAll(before);
+            noLongerActive.removeAll(activeUids);
+        }
+        restoreAdj(noLongerActive);
+        log(Log.INFO, "projection protection stopped: pkg=" + removed.pkg + " uid=" + removed.uid);
+    }
+
+    private static void rebuildActiveSets() {
+        Set<Integer> uids = new HashSet<>();
+        Set<String> packages = new HashSet<>();
+        for (Capture capture : activeProjections.values()) {
+            uids.add(capture.uid);
+            packages.add(capture.pkg);
+        }
+        activeUids = Collections.unmodifiableSet(uids);
+        activePackages = Collections.unmodifiableSet(packages);
+    }
+
     private static boolean isProtected(String pkg, int userId) {
-        if (pkg == null || !protectedPackages.contains(pkg)) return false;
+        if (pkg == null || !protectedPackages.contains(pkg) || !activePackages.contains(pkg)) return false;
         if (userId < 0) return true;
         for (int uid : protectedUids) {
-            if (uid / 100000 == userId) return true;
+            if (uid / 100000 == userId && activeUids.contains(uid)) return true;
         }
         return false;
     }
 
     private static void protectLmkdCommand(ByteBuffer buf) {
-        if (protectedUids.isEmpty() || buf.position() < 16) return;
+        if (activeUids.isEmpty() || buf.position() < 16) return;
         int command = buf.getInt(0);
         if (command == 1) {
             protectAdj(buf, 4, 8, 12);
@@ -114,8 +181,38 @@ public final class ProjectionProcessProtection {
     private static void protectAdj(ByteBuffer buf, int pidOffset, int uidOffset, int adjOffset) {
         int pid = buf.getInt(pidOffset);
         int uid = buf.getInt(uidOffset);
-        if (pid > 0 && protectedUids.contains(uid) && buf.getInt(adjOffset) > PROTECTED_ADJ) {
+        if (pid > 0 && protectedUids.contains(uid) && activeUids.contains(uid)
+                && buf.getInt(adjOffset) > PROTECTED_ADJ) {
+            synchronized (adjustedPids) {
+                adjustedPids.put(pid, new RequestedAdj(uid, buf.getInt(adjOffset)));
+            }
             buf.putInt(adjOffset, PROTECTED_ADJ);
+        }
+    }
+
+    private static void restoreAdj(Set<Integer> uids) {
+        if (uids.isEmpty()) return;
+        Map<Integer, RequestedAdj> restore = new HashMap<>();
+        synchronized (adjustedPids) {
+            adjustedPids.entrySet().removeIf(entry -> {
+                if (!uids.contains(entry.getValue().uid)) return false;
+                restore.put(entry.getKey(), entry.getValue());
+                return true;
+            });
+        }
+        for (Map.Entry<Integer, RequestedAdj> entry : restore.entrySet()) {
+            int pid = entry.getKey();
+            RequestedAdj requested = entry.getValue();
+            try {
+                if (android.system.Os.stat("/proc/" + pid).st_uid != requested.uid) continue;
+                Class<?> processList = processListClass;
+                if (processList == null) continue;
+                Method setOomAdj = processList.getDeclaredMethod("setOomAdj", int.class, int.class, int.class);
+                setOomAdj.setAccessible(true);
+                setOomAdj.invoke(null, pid, requested.uid, requested.adj);
+            } catch (Throwable t) {
+                log(Log.WARN, "restore oom adj failed: pid=" + pid + " #" + t);
+            }
         }
     }
 
