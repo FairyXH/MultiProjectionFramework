@@ -182,7 +182,71 @@ public final class MultiSessionHook {
                 .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                 .intercept(chain -> onDelegateDispatchStop(chain, projection));
 
-        logI("MultiSessionHook installed (5 core hooks)");
+        Class<?> sessionClass = Class.forName("android.view.ContentRecordingSession", false, cl);
+        Method setSession = serverCls.getDeclaredMethod("setContentRecordingSession", sessionClass);
+        setSession.setAccessible(true);
+        sApi.hook(setSession)
+                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                .intercept(MultiSessionHook::onSetContentRecordingSession);
+
+        logI("MultiSessionHook installed (6 core hooks)");
+    }
+
+    private static Object onSetContentRecordingSession(XposedInterface.Chain chain) throws Throwable {
+        Object[] args = chain.getArgs() == null ? null : chain.getArgs().toArray();
+        Object session = args == null || args.length == 0 ? null : args[0];
+        if (session == null) return chain.proceed();
+        int displayId;
+        try {
+            displayId = (Integer) session.getClass().getMethod("getVirtualDisplayId").invoke(session);
+        } catch (Throwable t) {
+            return chain.proceed();
+        }
+        if (displayId < 0) return chain.proceed();
+        Object owner = null;
+        for (Object candidate : sTable.values()) {
+            if (readField(candidate, "mToken") != null
+                    && Integer.valueOf(displayId).equals(readField(candidate, "mVirtualDisplayId"))) {
+                owner = candidate;
+                break;
+            }
+        }
+        Object service = chain.getThisObject();
+        if (service == null) return chain.proceed();
+        if (owner == null || owner == readField(service, "mProjectionGrant")) {
+            return chain.proceed();
+        }
+        Object wm = readField(service, "mWmInternal");
+        if (wm == null) {
+            logW("session owner found but WindowManager unavailable: displayId=" + displayId);
+            return false;
+        }
+        boolean accepted;
+        try {
+            accepted = Boolean.TRUE.equals(wm.getClass()
+                    .getMethod("setContentRecordingSession", session.getClass()).invoke(wm, session));
+        } catch (Throwable t) {
+            logW("owned session forwarding failed: displayId=" + displayId + " error=" + t);
+            return false;
+        }
+        if (!accepted) {
+            try { owner.getClass().getMethod("stop").invoke(owner); }
+            catch (Throwable t) { logW("failed to stop rejected owner: " + t); }
+            return false;
+        }
+        writeField(owner, "mSession", session);
+        try {
+            Object info = owner.getClass().getMethod("getProjectionInfo").invoke(owner);
+            Method dispatch = service.getClass().getDeclaredMethod("dispatchSessionSet",
+                    info.getClass(), session.getClass());
+            dispatch.setAccessible(true);
+            dispatch.invoke(service, info, session);
+        } catch (Throwable t) {
+            logW("owned session notification failed: displayId=" + displayId + " error=" + t);
+        }
+        logI("session routed to projection owner: pkg=" + pkgOf(owner)
+                + " displayId=" + displayId);
+        return true;
     }
 
     // ---- 核心处理器（用 Object chain 参数，避免编译依赖非公开 HookCallback 类型） ----
