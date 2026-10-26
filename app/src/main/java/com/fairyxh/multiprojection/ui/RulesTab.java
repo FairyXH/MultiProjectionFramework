@@ -175,7 +175,9 @@ public final class RulesTab {
         String extra = r.mode == RulesConfig.MODE_SINGLE_TARGET
                 ? (r.targetPkg == null ? "" : " → " + r.targetPkg) : "";
         String returnLabel = r.mode == RulesConfig.MODE_SINGLE_SELF
-                ? " · 返回：" + returnLabelOf(r.autoReturn) : "";
+                ? " · 返回：" + returnLabelOf(r.autoReturn)
+                + " · 延时：" + (r.autoReturnDelayMs < 0
+                ? "继承全局" : r.autoReturnDelayMs + " ms") : "";
         return "录制范围：" + label + extra + returnLabel;
     }
 
@@ -215,6 +217,7 @@ public final class RulesTab {
         final int[] mode = {original == null ? RulesConfig.MODE_FULL_SCREEN : original.mode};
         final int[] autoReturn = {original == null ? RulesConfig.AUTO_RETURN_INHERIT : original.autoReturn};
         final TextView returnBtn = new TextView(ctx);
+        final EditText delayInput = new EditText(ctx);
         final TextView modeBtn = new TextView(ctx);
         modeBtn.setText("录制范围：" + labelOf(mode[0]) + "  ›");
         modeBtn.setTextColor(iOSStyle.ACCENT);
@@ -232,6 +235,7 @@ public final class RulesTab {
                         chooseTarget.setVisibility(targetInput.getVisibility());
                         returnBtn.setVisibility(mode[0] == RulesConfig.MODE_SINGLE_SELF
                                 ? View.VISIBLE : View.GONE);
+                        delayInput.setVisibility(returnBtn.getVisibility());
                         d.dismiss();
                     }).setNegativeButton("取消", null).create();
             iOSStyle.showDialog(picker);
@@ -261,6 +265,16 @@ public final class RulesTab {
         });
         form.addView(returnBtn);
         returnBtn.setVisibility(mode[0] == RulesConfig.MODE_SINGLE_SELF ? View.VISIBLE : View.GONE);
+
+        delayInput.setHint("返回延时（毫秒；留空继承全局，0 立即返回）");
+        delayInput.setSingleLine(true);
+        delayInput.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        styleInput(delayInput);
+        if (original != null && original.autoReturnDelayMs >= 0) {
+            delayInput.setText(String.valueOf(original.autoReturnDelayMs));
+        }
+        form.addView(delayInput);
+        delayInput.setVisibility(returnBtn.getVisibility());
 
         ScrollView scroll = new ScrollView(ctx);
         scroll.setFillViewport(false);
@@ -292,9 +306,22 @@ public final class RulesTab {
                             return;
                         }
                     }
+                    int delayMs = -1;
+                    if (mode[0] == RulesConfig.MODE_SINGLE_SELF) {
+                        String rawDelay = delayInput.getText().toString().trim();
+                        if (!rawDelay.isEmpty()) {
+                            try {
+                                delayMs = Integer.parseInt(rawDelay);
+                            } catch (NumberFormatException e) {
+                                delayInput.setError("请输入非负毫秒数");
+                                return;
+                            }
+                        }
+                    }
                     all.add(new RulesConfig.Rule(pkg, mode[0], target,
                             mode[0] == RulesConfig.MODE_SINGLE_SELF
-                                    ? autoReturn[0] : RulesConfig.AUTO_RETURN_INHERIT));
+                                    ? autoReturn[0] : RulesConfig.AUTO_RETURN_INHERIT,
+                            delayMs));
                     if (persistRules(all)) {
                         dialog.dismiss();
                         refreshList();

@@ -7,6 +7,7 @@ import android.content.pm.PackageManager;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.LinearLayout;
+import android.widget.EditText;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -40,7 +41,7 @@ public final class SettingsTab {
         root.addView(returnCard);
         refreshAutoReturn();
         root.addView(iOSStyle.note(context,
-                "仅适用于后台切回的“单应用-自身”规则。应用建立录制画面后稍等片刻再返回；持续录屏应用可能停止输出。单条规则可以覆盖此默认值。"));
+                "仅适用于后台切回的“单应用-自身”规则。延时从录制画面建立后开始；0 毫秒表示立即尝试返回，可能来不及取得画面。单条规则可以覆盖默认值。"));
 
         root.addView(iOSStyle.sectionTitle(context, "外观"));
         LinearLayout appearance = iOSStyle.card(context);
@@ -100,7 +101,42 @@ public final class SettingsTab {
                 Toast.makeText(context, "保存失败：请检查 Root 授权", Toast.LENGTH_SHORT).show();
             }
         });
-        iOSStyle.addCell(returnCard, row, true);
+        iOSStyle.addCell(returnCard, row, false);
+        TextView delay = iOSStyle.actionRow(context, "默认返回延时",
+                CaptureSettings.readAutoReturnDelayForApp(context) + " ms");
+        delay.setOnClickListener(v -> showReturnDelayDialog());
+        iOSStyle.addCell(returnCard, delay, true);
+    }
+
+    private void showReturnDelayDialog() {
+        EditText input = new EditText(context);
+        input.setSingleLine(true);
+        input.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        input.setText(String.valueOf(CaptureSettings.readAutoReturnDelayForApp(context)));
+        input.setSelectAllOnFocus(true);
+        input.setPadding(iOSStyle.dp(context, 20), iOSStyle.dp(context, 12),
+                iOSStyle.dp(context, 20), iOSStyle.dp(context, 12));
+        AlertDialog dialog = new AlertDialog.Builder(context)
+                .setTitle("默认返回延时（毫秒）")
+                .setView(input)
+                .setPositiveButton("保存", null)
+                .setNegativeButton("取消", null).create();
+        iOSStyle.showDialog(dialog);
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            int delayMs;
+            try {
+                delayMs = Integer.parseInt(input.getText().toString().trim());
+            } catch (NumberFormatException e) {
+                input.setError("请输入非负毫秒数，0 表示立即返回");
+                return;
+            }
+            if (CaptureSettings.saveAutoReturnDelayDefault(context, delayMs)) {
+                dialog.dismiss();
+                refreshAutoReturn();
+            } else {
+                Toast.makeText(context, "保存失败：请检查 Root 授权", Toast.LENGTH_SHORT).show();
+            }
+        });
     }
 
     private String iconState() {

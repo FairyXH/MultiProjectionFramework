@@ -49,16 +49,24 @@ public final class RulesConfig {
         public final String targetPkg;
         /** Whether an invisible self task returns to the previous task after capture starts. */
         public final int autoReturn;
+        /** Return delay in milliseconds, or -1 to inherit the global default. */
+        public final int autoReturnDelayMs;
 
         public Rule(String appPkg, int mode, String targetPkg) {
-            this(appPkg, mode, targetPkg, AUTO_RETURN_INHERIT);
+            this(appPkg, mode, targetPkg, AUTO_RETURN_INHERIT, -1);
         }
 
         public Rule(String appPkg, int mode, String targetPkg, int autoReturn) {
+            this(appPkg, mode, targetPkg, autoReturn, -1);
+        }
+
+        public Rule(String appPkg, int mode, String targetPkg, int autoReturn,
+                int autoReturnDelayMs) {
             this.appPkg = appPkg;
             this.mode = mode;
             this.targetPkg = targetPkg;
             this.autoReturn = normalizeAutoReturn(autoReturn);
+            this.autoReturnDelayMs = Math.max(-1, autoReturnDelayMs);
         }
 
         @Override
@@ -68,20 +76,22 @@ public final class RulesConfig {
             Rule r = (Rule) o;
             return mode == r.mode
                     && autoReturn == r.autoReturn
+                    && autoReturnDelayMs == r.autoReturnDelayMs
                     && java.util.Objects.equals(appPkg, r.appPkg)
                     && java.util.Objects.equals(targetPkg, r.targetPkg);
         }
 
         @Override
         public int hashCode() {
-            return java.util.Objects.hash(appPkg, mode, targetPkg, autoReturn);
+            return java.util.Objects.hash(appPkg, mode, targetPkg, autoReturn, autoReturnDelayMs);
         }
 
         @Override
         public String toString() {
             return "Rule{" + appPkg + ", mode=" + mode
                     + (targetPkg != null ? ", target=" + targetPkg : "")
-                    + ", autoReturn=" + autoReturn + "}";
+                    + ", autoReturn=" + autoReturn
+                    + ", delayMs=" + autoReturnDelayMs + "}";
         }
     }
 
@@ -120,7 +130,8 @@ public final class RulesConfig {
                 int mode = o.optInt("mode", MODE_FULL_SCREEN);
                 String target = o.has("targetPkg") && !o.isNull("targetPkg") ? o.getString("targetPkg") : null;
                 out.add(new Rule(appPkg, mode, target,
-                        o.optInt("autoReturn", AUTO_RETURN_INHERIT)));
+                        o.optInt("autoReturn", AUTO_RETURN_INHERIT),
+                        o.optInt("autoReturnDelayMs", -1)));
             }
             return out;
         } catch (Throwable t) {
@@ -168,6 +179,7 @@ public final class RulesConfig {
                     o.put("mode", r.mode);
                     if (r.targetPkg != null) o.put("targetPkg", r.targetPkg);
                     if (r.autoReturn != AUTO_RETURN_INHERIT) o.put("autoReturn", r.autoReturn);
+                    if (r.autoReturnDelayMs >= 0) o.put("autoReturnDelayMs", r.autoReturnDelayMs);
                 } catch (Throwable ignored) {
                 }
                 arr.put(o);
