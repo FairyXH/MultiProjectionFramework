@@ -5,6 +5,7 @@ import android.util.Log;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.ArrayList;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -203,6 +204,7 @@ public final class MultiSessionHook {
             Object svc = outerService(proj);
             if (svc == null) svc = chainThis(chain);
             if (svc != null) {
+                retirePreviousFromSameApp(proj);
                 Object old = readField(svc, "mProjectionGrant");
                 if (old != null && old != proj && !"com.oplus.screenrecorder".equals(pkgOf(old))) {
                     Object oldToken = readField(old, "mToken");
@@ -459,6 +461,27 @@ public final class MultiSessionHook {
             }
         } catch (Throwable t) {
             logW("removeFromTable failed: " + t);
+        }
+    }
+
+    private static void retirePreviousFromSameApp(Object incoming) {
+        String pkg = pkgOf(incoming);
+        Object uid = readField(incoming, "uid");
+        if ("?".equals(pkg) || !(uid instanceof Integer)) return;
+        for (Object previous : new ArrayList<>(sTable.values())) {
+            if (previous == incoming || !pkg.equals(pkgOf(previous))
+                    || !uid.equals(readField(previous, "uid"))) continue;
+            if (readField(previous, "mToken") == null) {
+                removeFromTable(previous);
+                continue;
+            }
+            try {
+                previous.getClass().getMethod("stop").invoke(previous);
+                logI("retired previous projection for same app: pkg=" + pkg
+                        + " table=" + sTable.size());
+            } catch (Throwable t) {
+                logW("failed to retire previous projection: pkg=" + pkg + " error=" + t);
+            }
         }
     }
 
