@@ -52,6 +52,7 @@ public final class MultiSessionHook {
     private static final long RETRY_MS = 1500L;
 
     private static volatile boolean installed;
+    private static volatile boolean operational;
     private static volatile XposedInterface sApi;
     private static volatile ClassLoader sClassLoader;
 
@@ -89,6 +90,7 @@ public final class MultiSessionHook {
                 return;
             }
             installHooks(cls);
+            operational = true;
             logI("MultiSessionHook installed");
         } catch (Throwable t) {
             logE("install failed", t);
@@ -544,6 +546,10 @@ public final class MultiSessionHook {
             return true;
         }
         return false;
+    }
+
+    static boolean isOperational() {
+        return operational;
     }
 
     private static void retirePreviousFromSameApp(Object incoming) {
