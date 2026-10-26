@@ -878,6 +878,8 @@ public final class AutoGrantHook {
     }
 
     private static Object findTask(String targetPkg, boolean onlyVisible) {
+        int callerUid = android.os.Binder.getCallingUid();
+        long identity = android.os.Binder.clearCallingIdentity();
         try {
             Object atms = getActivityTaskService();
             Method getTasks = findGetTasksMethod(atms == null ? null : atms.getClass());
@@ -901,11 +903,13 @@ public final class AutoGrantHook {
                 }
             }
             logI("findTask no match: pkg=" + targetPkg + " onlyVisible=" + onlyVisible
-                    + " tasks=" + tasks.size());
+                    + " tasks=" + tasks.size() + " callerUid=" + callerUid);
             return null;
         } catch (Throwable t) {
             logW("findTask failed: " + t);
             return null;
+        } finally {
+            android.os.Binder.restoreCallingIdentity(identity);
         }
     }
 
