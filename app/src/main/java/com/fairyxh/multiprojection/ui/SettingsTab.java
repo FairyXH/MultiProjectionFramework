@@ -16,6 +16,7 @@ import com.fairyxh.multiprojection.rule.CaptureSettings;
 public final class SettingsTab {
     private final Context context;
     private LinearLayout policyCard;
+    private LinearLayout returnCard;
 
     public SettingsTab(Context context) {
         this.context = context;
@@ -31,8 +32,15 @@ public final class SettingsTab {
         root.addView(policyCard);
         refreshPolicy();
         TextView explanation = iOSStyle.note(context,
-                "目标应用在后台时，系统可能停止输出画面。临时切回模式会在应用停止投屏后尝试返回原位置；若应用持续投屏，就会停留在目标应用。录屏围栏建议选取消后台截图。保存后立即生效。");
+                "目标应用在后台时，系统可能停止输出画面。临时切回模式先显示目标应用，是否自动返回由下方默认值及单条规则决定。录屏围栏建议选取消后台截图。保存后立即生效。");
         root.addView(explanation);
+
+        root.addView(iOSStyle.sectionTitle(context, "自动返回原位置"));
+        returnCard = iOSStyle.card(context);
+        root.addView(returnCard);
+        refreshAutoReturn();
+        root.addView(iOSStyle.note(context,
+                "仅适用于后台切回的“单应用-自身”规则。应用建立录制画面后稍等片刻再返回；持续录屏应用可能停止输出。单条规则可以覆盖此默认值。"));
 
         root.addView(iOSStyle.sectionTitle(context, "外观"));
         LinearLayout appearance = iOSStyle.card(context);
@@ -47,7 +55,7 @@ public final class SettingsTab {
     private void refreshPolicy() {
         policyCard.removeAllViews();
         int selected = CaptureSettings.readForApp(context);
-        addPolicy("临时切回目标应用", "目标不可见时切回，投屏结束后尝试返回原位置",
+        addPolicy("临时切回目标应用", "目标不可见时切回；可按规则自动返回",
                 CaptureSettings.RAISE_TASK, selected, false);
         addPolicy("取消后台截图", "目标不可见时停止本次投影并提示",
                 CaptureSettings.CANCEL_CAPTURE, selected, true);
@@ -79,6 +87,20 @@ public final class SettingsTab {
             }
         });
         iOSStyle.addCell(policyCard, row, last);
+    }
+
+    private void refreshAutoReturn() {
+        returnCard.removeAllViews();
+        boolean enabled = CaptureSettings.readAutoReturnForApp(context);
+        TextView row = iOSStyle.actionRow(context, "全局默认", enabled ? "开启" : "关闭");
+        row.setOnClickListener(v -> {
+            if (CaptureSettings.saveAutoReturnDefault(context, !enabled)) {
+                refreshAutoReturn();
+            } else {
+                Toast.makeText(context, "保存失败：请检查 Root 授权", Toast.LENGTH_SHORT).show();
+            }
+        });
+        iOSStyle.addCell(returnCard, row, true);
     }
 
     private String iconState() {
