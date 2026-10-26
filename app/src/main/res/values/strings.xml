@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">MultiProjection Framework</string>
-    <string name="xposed_description">MediaProjection 多路投影会话框架（libxposed API 102，仅 system 与 com.android.systemui 作用域）。自动授权免弹窗、整屏/单应用录制范围控制。</string>
+    <string name="xposed_description">按应用规则自动授权录屏，限定整屏或指定应用画面；支持多应用投屏会话。</string>
 </resources>
