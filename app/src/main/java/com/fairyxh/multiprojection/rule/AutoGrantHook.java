@@ -146,14 +146,8 @@ public final class AutoGrantHook {
                             android.content.Context ctx = resolveContext(chain);
                             RulesConfig.Rule rule = ctx == null ? null : RuleStore.findRule(ctx, pkg);
                             if (rule != null) {
-                                if (!isRuleReady(rule)) {
-                                    // 单应用目标不在前台/不可解析：不确定时不自动授权，回退原生授权窗，
-                                    // 禁止 auto-grant 后落成整屏录制（截屏范围泄露到全局）。
-                                    logI("single-app target not ready, fallback to native dialog: uid=" + uid
-                                            + " pkg=" + pkg + " mode=" + modeName(rule.mode)
-                                            + " target=" + RulesConfig.effectiveTargetPkg(rule));
-                                    return Boolean.FALSE;
-                                }
+                                // 目标丢失时仍走规则路径，由 createProjectionInternal 立即停投影；
+                                // 回退原生授权窗可能让申请方改录自身或整屏。
                                 logI("auto-grant hit: uid=" + uid + " pkg=" + pkg
                                         + " mode=" + modeName(rule.mode) + " ctx=" + (ctx != null));
                                 return Boolean.TRUE;
@@ -185,7 +179,7 @@ public final class AutoGrantHook {
                             RulesConfig.Rule rule = ctx == null ? null : RuleStore.findRule(ctx, pkg);
                             if (result != null && rule != null) {
                                 if (!isRuleReady(rule)) {
-                                    // 竞态保护：授权瞬间单应用目标已不在前台 -> 立即停掉投影，
+                    // 竞态保护：授权瞬间单应用目标任务已不存在 -> 立即停掉投影，
                                     // 禁止 mSession 为 null 时落成整屏录制，并明确提示用户。
                                     logW("single-app target lost after grant, stop projection to avoid "
                                             + "global leak: pkg=" + pkg);
@@ -298,19 +292,17 @@ public final class AutoGrantHook {
                         android.content.Context ctx = sResolvedContext != null ? sResolvedContext : sContext;
                         RulesConfig.Rule rule = ctx == null ? null : RuleStore.findRule(ctx, pkg);
                         if (session != null && rule != null
-                                && rule.mode == RulesConfig.MODE_SINGLE_SELF) {
-                            Object task = findTask(pkg, false);
+                                && rule.mode != RulesConfig.MODE_FULL_SCREEN) {
+                            String targetPkg = RulesConfig.effectiveTargetPkg(rule);
+                            Object task = findTask(targetPkg, false);
                             Boolean visible = task == null ? null : taskVisible(task);
-                            logI("capture task visibility: pkg=" + pkg + " taskId="
+                            logI("capture task visibility: pkg=" + pkg + " target=" + targetPkg + " taskId="
                                     + (task == null ? -1 : taskId(task)) + " visible=" + visible);
-                            if (Boolean.FALSE.equals(visible) && !sRaisedTasks.containsKey(thiz)) {
-                                if (CaptureSettings.readForSystem() == CaptureSettings.CANCEL_CAPTURE) {
-                                    logI("cancelled invisible capture task: pkg=" + pkg);
-                                    thiz.getClass().getDeclaredMethod("stop").invoke(thiz);
-                                    showToast(ctx, "目标应用在后台，本次单应用截图已取消");
-                                } else {
-                                    logW("task still invisible after consent preparation: pkg=" + pkg);
-                                }
+                            if (!Boolean.TRUE.equals(visible) && !sRaisedTasks.containsKey(thiz)
+                                    && !prepareBackgroundTask(thiz)) {
+                                logW("cancelled unavailable capture task: pkg=" + pkg
+                                        + " target=" + targetPkg);
+                                thiz.getClass().getDeclaredMethod("stop").invoke(thiz);
                             }
                             ReturnTarget returnTarget = sRaisedTasks.get(thiz);
                             if (returnTarget != null && returnTarget.autoReturn) {
@@ -463,12 +455,18 @@ public final class AutoGrantHook {
         android.content.Context ctx = sResolvedContext != null ? sResolvedContext : sContext;
         String pkg = pkgOfProjection(projection);
         RulesConfig.Rule rule = ctx == null ? null : RuleStore.findRule(ctx, pkg);
-        if (rule == null || rule.mode != RulesConfig.MODE_SINGLE_SELF) return true;
-        Object task = findTask(pkg, false);
+        if (rule == null || rule.mode == RulesConfig.MODE_FULL_SCREEN) return true;
+        String targetPkg = RulesConfig.effectiveTargetPkg(rule);
+        Object task = findTask(targetPkg, false);
         Boolean visible = task == null ? null : taskVisible(task);
-        logI("prepare capture task: pkg=" + pkg + " taskId="
+        logI("prepare capture task: pkg=" + pkg + " target=" + targetPkg + " taskId="
                 + (task == null ? -1 : taskId(task)) + " visible=" + visible);
-        if (!Boolean.FALSE.equals(visible)) return true;
+        if (task == null) {
+            showToast(ctx, "录制目标任务不存在，本次单应用截图已取消");
+            return false;
+        }
+        if (Boolean.TRUE.equals(visible) || (visible == null
+                && findTask(targetPkg, true) != null)) return true;
         if (CaptureSettings.readForSystem() == CaptureSettings.CANCEL_CAPTURE) {
             showToast(ctx, "目标应用在后台，本次单应用截图已取消");
             return false;
@@ -479,18 +477,20 @@ public final class AutoGrantHook {
                 && CaptureSettings.readAutoReturnForSystem());
         int returnDelayMs = rule.autoReturnDelayMs >= 0 ? rule.autoReturnDelayMs
                 : CaptureSettings.readAutoReturnDelayForSystem();
-        ReturnTarget returnTarget = findReturnTarget(pkg, id, autoReturn, returnDelayMs);
+        ReturnTarget returnTarget = findReturnTarget(targetPkg, id, autoReturn, returnDelayMs);
         if (id < 0 || !moveTaskToFront(id)) {
             showToast(ctx, "无法切回目标应用，本次单应用截图已取消");
             return false;
         }
-        if (!waitForTaskVisible(pkg, id, 1200L)) {
-            logW("task did not become visible before recording: pkg=" + pkg + " taskId=" + id);
+        if (!waitForTaskVisible(targetPkg, id, 1200L)) {
+            logW("task did not become visible before recording: pkg=" + pkg
+                    + " target=" + targetPkg + " taskId=" + id);
             showToast(ctx, "目标应用未及时显示，本次单应用截图已取消");
             return false;
         }
         sRaisedTasks.put(projection, returnTarget);
-        logI("raised task before recording session: pkg=" + pkg + " taskId=" + id
+        logI("raised task before recording session: pkg=" + pkg + " target=" + targetPkg
+                + " taskId=" + id
                 + " previousTaskId=" + returnTarget.previousTaskId);
         return true;
     }
@@ -643,7 +643,7 @@ public final class AutoGrantHook {
 
     /** 为命中规则投影预置 ContentRecordingSession（免弹窗分支创建的投影 mSession=null，VD 创建会失败）。
      *  整屏 -> createDisplaySession(0)；单应用-自定义 -> createTaskSession(目标 task)；
-     *  单应用-自身 -> 有自身 task 则录自身（后台录冻结帧）；无 task -> 直接停投影，绝不整屏。 */
+     *  单应用-自身 -> 有自身 task 则录自身；无 task -> 直接停投影，绝不整屏。 */
     private static void injectContentSession(Object projection, Class<?> projectionCls, Class<?> crsCls,
                                              RulesConfig.Rule rule) throws Throwable {
         if (rule.mode == RulesConfig.MODE_FULL_SCREEN) {
@@ -818,18 +818,15 @@ public final class AutoGrantHook {
     }
 
     /**
-     * 单应用规则要求目标在前台可解析；整屏规则永远就绪。目标缺失/不可解析时
+     * 单应用规则要求目标任务可解析；整屏规则永远就绪。目标缺失/不可解析时
      * 视为“不确定”，回退原生授权窗，禁止 auto-grant 落成整屏录制。
      */
     private static boolean isRuleReady(RulesConfig.Rule rule) {
         if (rule.mode == RulesConfig.MODE_FULL_SCREEN) return true;
         String target = RulesConfig.effectiveTargetPkg(rule);
         if (target == null || target.isEmpty()) return false;
-        if (rule.mode == RulesConfig.MODE_SINGLE_TARGET) {
-            // 单应用-自定义：要求目标可见可录，否则视为不确定回退原生授权窗
-            return findTask(target, true) != null;
-        }
-        // 单应用-自身：申请方必须能在任务列表中查到（即使后台不可见）；查不到任务不得整屏
+        // 单应用模式只要求目标任务仍存在；后台任务在投屏 start 后临时置前。
+        // 任务不存在时不得注入整屏录制源。
         return findTask(target, false) != null;
     }
 
