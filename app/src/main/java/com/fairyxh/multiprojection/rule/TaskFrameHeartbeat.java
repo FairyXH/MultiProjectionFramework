@@ -11,10 +11,10 @@ import java.util.concurrent.ConcurrentHashMap;
 
 import io.github.libxposed.api.XposedInterface;
 
-/** Produces fresh virtual-display frames while a custom target task stays still. */
+/** Periodically remirrors a still target task to produce a new virtual-display frame. */
 public final class TaskFrameHeartbeat {
     private static final String TAG = "MPFw-FrameHeartbeat";
-    private static final long INTERVAL_MS = 350L;
+    private static final long INTERVAL_MS = 1200L;
     private static final Map<Integer, Object> RECORDERS = new ConcurrentHashMap<>();
     private static final Map<Object, Runnable> ACTIVE = new ConcurrentHashMap<>();
     private static final Map<Object, Integer> ACTIVE_DISPLAY_IDS = new ConcurrentHashMap<>();
@@ -66,7 +66,6 @@ public final class TaskFrameHeartbeat {
         if (projection == null || displayId < 0) return;
         Runnable pulse = new Runnable() {
             private int attempts;
-            private boolean dimmed;
             private boolean logged;
 
             @Override public void run() {
@@ -79,16 +78,27 @@ public final class TaskFrameHeartbeat {
                     return;
                 }
                 try {
-                    Class<?> surfaceClass = Class.forName("android.view.SurfaceControl");
-                    Class<?> transactionClass = Class.forName("android.view.SurfaceControl$Transaction");
-                    Object transaction = transactionClass.getConstructor().newInstance();
-                    transactionClass.getMethod("setAlpha", surfaceClass, float.class)
-                            .invoke(transaction, surface, dimmed ? 1.0f : 0.999f);
-                    transactionClass.getMethod("apply").invoke(transaction);
-                    transactionClass.getMethod("close").invoke(transaction);
-                    dimmed = !dimmed;
+                    Object display = field(recorder, "mDisplayContent");
+                    Object wm = field(display, "mWmService");
+                    Object globalLock = field(wm, "mGlobalLock");
+                    if (globalLock == null) throw new IllegalStateException("WindowManager lock unavailable");
+                    Method pause = recorder.getClass().getDeclaredMethod("pauseRecording");
+                    Method resume = recorder.getClass().getDeclaredMethod("startRecordingIfNeeded");
+                    pause.setAccessible(true);
+                    resume.setAccessible(true);
+                    synchronized (globalLock) {
+                        if (field(recorder, "mRecordedSurface") == null) {
+                            throw new IllegalStateException("recorded surface disappeared");
+                        }
+                        pause.invoke(recorder);
+                        resume.invoke(recorder);
+                        if (field(recorder, "mRecordedSurface") == null) {
+                            throw new IllegalStateException("task mirror did not restart");
+                        }
+                    }
+                    attempts = 0;
                     if (!logged) {
-                        log("frame heartbeat active: displayId=" + displayId);
+                        log("task mirror refresh active: displayId=" + displayId);
                         logged = true;
                     }
                     HANDLER.postDelayed(this, INTERVAL_MS);
