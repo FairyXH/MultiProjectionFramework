@@ -1035,6 +1035,7 @@ public final class AutoGrantHook {
     }
 
     private static ReturnTarget findReturnTarget(String capturePkg, int captureTaskId) {
+        long identity = android.os.Binder.clearCallingIdentity();
         try {
             Object atms = getActivityTaskService();
             Method getTasks = findGetTasksMethod(atms == null ? null : atms.getClass());
@@ -1092,7 +1093,11 @@ public final class AutoGrantHook {
                 }
             }
         } catch (Throwable t) {
-            logW("find previous task failed: " + t);
+            Throwable cause = t instanceof java.lang.reflect.InvocationTargetException
+                    && t.getCause() != null ? t.getCause() : t;
+            logW("find previous task failed: " + cause);
+        } finally {
+            android.os.Binder.restoreCallingIdentity(identity);
         }
         return new ReturnTarget(captureTaskId, -1, false);
     }
