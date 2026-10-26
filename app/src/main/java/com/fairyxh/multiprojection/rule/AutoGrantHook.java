@@ -268,6 +268,7 @@ public final class AutoGrantHook {
                         try {
                             return chain.proceed();
                         } finally {
+                            TaskFrameHeartbeat.stop(thiz);
                             ProjectionProcessProtection.onProjectionStopped(thiz);
                             ReturnTarget returnTarget = sRaisedTasks.remove(thiz);
                             if (returnTarget != null && returnTarget.autoReturn) {
@@ -293,6 +294,12 @@ public final class AutoGrantHook {
                         RulesConfig.Rule rule = ctx == null ? null : RuleStore.findRule(ctx, pkg);
                         if (session != null && rule != null
                                 && rule.mode != RulesConfig.MODE_FULL_SCREEN) {
+                            if (rule.mode == RulesConfig.MODE_SINGLE_TARGET) {
+                                Object[] args = chain.getArgs() == null ? null : chain.getArgs().toArray();
+                                if (args != null && args.length > 0 && args[0] instanceof Integer) {
+                                    TaskFrameHeartbeat.start(thiz, (Integer) args[0]);
+                                }
+                            }
                             String targetPkg = RulesConfig.effectiveTargetPkg(rule);
                             Object task = findTask(targetPkg, false);
                             Boolean visible = task == null ? null : taskVisible(task);
