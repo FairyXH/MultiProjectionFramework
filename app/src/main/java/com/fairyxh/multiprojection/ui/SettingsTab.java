@@ -31,7 +31,7 @@ public final class SettingsTab {
         root.addView(policyCard);
         refreshPolicy();
         TextView explanation = iOSStyle.note(context,
-                "目标应用在后台时，系统可能停止输出画面。选择临时切回会在截图结束后返回桌面；取消模式不会切换界面。保存后立即生效。");
+                "目标应用在后台时，系统可能停止输出画面。临时切回模式会在应用停止投屏后尝试返回原位置；若应用持续投屏，就会停留在目标应用。录屏围栏建议选取消后台截图。保存后立即生效。");
         root.addView(explanation);
 
         root.addView(iOSStyle.sectionTitle(context, "外观"));
@@ -47,7 +47,7 @@ public final class SettingsTab {
     private void refreshPolicy() {
         policyCard.removeAllViews();
         int selected = CaptureSettings.readForApp(context);
-        addPolicy("临时切回目标应用", "确保目标画面可录制，截图结束后返回桌面",
+        addPolicy("临时切回目标应用", "目标不可见时切回，投屏结束后尝试返回原位置",
                 CaptureSettings.RAISE_TASK, selected, false);
         addPolicy("取消后台截图", "目标不可见时停止本次投影并提示",
                 CaptureSettings.CANCEL_CAPTURE, selected, true);
