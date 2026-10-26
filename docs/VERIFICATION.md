@@ -1,5 +1,7 @@
 # 发布验证
 
+> **当前阻断（2026-10-27）**：夸克与搜题酱的整屏交替录制导致会话累积和 system_server Watchdog。先按 [接力记录](HANDOFF_2026-10-27.md) 修复并复测，再执行下面的发布步骤。
+
 ## 构建与签名
 
 1. 在干净的目标提交上执行 `pwsh -NoProfile -File scripts/build-release.ps1`。脚本使用本机 `D:\Files\Develop\Android\keystore` 中的密钥，Gradle 输出写入 `artifacts/release/build.log`。
