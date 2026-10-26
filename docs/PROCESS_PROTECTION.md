@@ -34,6 +34,6 @@ system_server 每 5 秒重读规则和 AppOps。删除规则或撤销授权后�
 ## 自动返回原位置
 
 - 设备日志确认，夸克截图后 `MediaProjection` 继续运行；关闭悬浮搜题才停止 `AnswerAssistService` 和投屏。原实现等待 `projection.stop`，因此关闭搜题时才返回桌面或微信。任务恢复本身已成功，`wm_task_to_front` 与原任务 `onResume` 可核对。
-- 全局默认 `autoReturnDefault=false` 保存在 `/data/system/mpfw/settings.json`。每条“单应用-自身”规则有 `autoReturn=-1/0/1`，分别代表继承默认、关闭、开启。旧规则不含此字段，自动继承。其他录制范围不使用该选项。
-- 开启时仅针对模块临时置前的自身任务，在 `notifyVirtualDisplayCreated` 后等待 1500ms，若目标任务仍在前台则返回原任务。投屏先停止时在 `projection.stop` 兜底。关闭时不主动返回。无法确认目标仍在前台或原任务仍存在时不切换。
-- 授权完成时虚拟显示和录制源尚未建立，立即返回可能使截图无帧；1500ms 是保守的首帧等待，并非截图完成信号。持续录屏应用可能在返回后台后停止输出，因此默认关闭，需在目标设备上验证开启后的截图结果。
+- 全局默认 `autoReturnDefault=false` 和 `autoReturnDelayMs=1500` 保存在 `/data/system/mpfw/settings.json`。每条“单应用-自身”规则有 `autoReturn=-1/0/1`，分别代表继承默认、关闭、开启；`autoReturnDelayMs=-1` 表示继承全局延时，非负值为此规则专用毫秒数。旧规则不含字段时自动继承。其他录制范围不使用这些选项。
+- 开启时仅针对模块临时置前的自身任务，在 `notifyVirtualDisplayCreated` 后等待生效延时，若目标任务仍在前台则返回原任务。投屏先停止时在 `projection.stop` 兜底。关闭时不主动返回。无法确认目标仍在前台或原任务仍存在时不切换。
+- 授权完成时虚拟显示和录制源尚未建立，立即返回可能使截图无帧；延时 `0` 表示虚拟显示建立后立即尝试返回，仍早于截图完成信号。持续录屏应用可能在返回后台后停止输出，因此默认关闭，需在目标设备上验证开启后的截图结果。

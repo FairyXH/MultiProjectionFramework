@@ -42,7 +42,6 @@ public final class AutoGrantHook {
     private static final String PROJECTION_INNER = "com.android.server.media.projection.MediaProjectionManagerService$MediaProjection";
     private static final int MAX_ATTEMPTS = 6;
     private static final long RETRY_MS = 1500L;
-    private static final long AUTO_RETURN_DELAY_MS = 1500L;
     private static volatile boolean installed;
     private static volatile XposedInterface sApi;
     private static volatile ClassLoader sClassLoader;
@@ -60,13 +59,15 @@ public final class AutoGrantHook {
         final int previousTaskId;
         final boolean previousIsHome;
         final boolean autoReturn;
+        final int returnDelayMs;
 
         ReturnTarget(int captureTaskId, int previousTaskId, boolean previousIsHome,
-                boolean autoReturn) {
+                boolean autoReturn, int returnDelayMs) {
             this.captureTaskId = captureTaskId;
             this.previousTaskId = previousTaskId;
             this.previousIsHome = previousIsHome;
             this.autoReturn = autoReturn;
+            this.returnDelayMs = returnDelayMs;
         }
     }
     /** 最近一次自动授权的投影（串行使用，consent 晚到回调时定位用）。 */
@@ -318,7 +319,7 @@ public final class AutoGrantHook {
                                             if (sRaisedTasks.remove(thiz, returnTarget)) {
                                                 restoreOriginalTaskIfCaptureStillFront(returnTarget);
                                             }
-                                        }, AUTO_RETURN_DELAY_MS);
+                                        }, returnTarget.returnDelayMs);
                             }
                         }
                         return result;
@@ -476,7 +477,9 @@ public final class AutoGrantHook {
         boolean autoReturn = rule.autoReturn == RulesConfig.AUTO_RETURN_ON
                 || (rule.autoReturn == RulesConfig.AUTO_RETURN_INHERIT
                 && CaptureSettings.readAutoReturnForSystem());
-        ReturnTarget returnTarget = findReturnTarget(pkg, id, autoReturn);
+        int returnDelayMs = rule.autoReturnDelayMs >= 0 ? rule.autoReturnDelayMs
+                : CaptureSettings.readAutoReturnDelayForSystem();
+        ReturnTarget returnTarget = findReturnTarget(pkg, id, autoReturn, returnDelayMs);
         if (id < 0 || !moveTaskToFront(id)) {
             showToast(ctx, "无法切回目标应用，本次单应用截图已取消");
             return false;
@@ -1053,7 +1056,7 @@ public final class AutoGrantHook {
     }
 
     private static ReturnTarget findReturnTarget(String capturePkg, int captureTaskId,
-            boolean autoReturn) {
+            boolean autoReturn, int returnDelayMs) {
         long identity = android.os.Binder.clearCallingIdentity();
         try {
             Object atms = getActivityTaskService();
@@ -1078,7 +1081,7 @@ public final class AutoGrantHook {
                                             android.content.Intent.CATEGORY_HOME);
                         } catch (Throwable ignored) { }
                         logI("record previous task: pkg=" + pkg + " taskId=" + id + " home=" + home);
-                        return new ReturnTarget(captureTaskId, id, home, autoReturn);
+                        return new ReturnTarget(captureTaskId, id, home, autoReturn, returnDelayMs);
                     }
                 }
             }
@@ -1096,7 +1099,7 @@ public final class AutoGrantHook {
                             windowConfiguration.getClass().getMethod("getActivityType").invoke(windowConfiguration);
                     if (activityType == 2) {
                         logI("record previous HOME root task");
-                        return new ReturnTarget(captureTaskId, -1, true, autoReturn);
+                        return new ReturnTarget(captureTaskId, -1, true, autoReturn, returnDelayMs);
                     }
                     int focusedId = taskId(focused);
                     Object focusedTop = topActivity(focused);
@@ -1106,7 +1109,8 @@ public final class AutoGrantHook {
                             && !"com.android.systemui".equals(focusedPkg)) {
                         logI("record previous focused task: pkg=" + focusedPkg
                                 + " taskId=" + focusedId);
-                        return new ReturnTarget(captureTaskId, focusedId, false, autoReturn);
+                        return new ReturnTarget(captureTaskId, focusedId, false, autoReturn,
+                                returnDelayMs);
                     }
                     break;
                 }
@@ -1118,7 +1122,7 @@ public final class AutoGrantHook {
         } finally {
             android.os.Binder.restoreCallingIdentity(identity);
         }
-        return new ReturnTarget(captureTaskId, -1, false, autoReturn);
+        return new ReturnTarget(captureTaskId, -1, false, autoReturn, returnDelayMs);
     }
 
     private static void restoreOriginalTaskIfCaptureStillFront(ReturnTarget target) {
