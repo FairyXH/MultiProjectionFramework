@@ -1053,6 +1053,25 @@ public final class AutoGrantHook {
                     }
                 }
             }
+            // getTasks() excludes the launcher task on some builds. The focused root task
+            // still identifies HOME before the capture task is raised.
+            if (atms != null) {
+                for (Method method : atms.getClass().getMethods()) {
+                    if (!"getFocusedRootTaskInfo".equals(method.getName())
+                            || method.getParameterCount() != 0) continue;
+                    Object focused = method.invoke(atms);
+                    Object configuration = readTaskField(focused, "configuration", "getConfiguration");
+                    Object windowConfiguration = configuration == null ? null
+                            : configuration.getClass().getField("windowConfiguration").get(configuration);
+                    int activityType = windowConfiguration == null ? 0 : (Integer)
+                            windowConfiguration.getClass().getMethod("getActivityType").invoke(windowConfiguration);
+                    if (activityType == 2) {
+                        logI("record previous HOME root task");
+                        return new ReturnTarget(captureTaskId, -1, true);
+                    }
+                    break;
+                }
+            }
         } catch (Throwable t) {
             logW("find previous task failed: " + t);
         }
@@ -1061,7 +1080,7 @@ public final class AutoGrantHook {
 
     private static void restoreOriginalTaskIfCaptureStillFront(ReturnTarget target) {
         android.content.Context ctx = sResolvedContext != null ? sResolvedContext : sContext;
-        if (ctx == null || target.previousTaskId < 0) return;
+        if (ctx == null || (target.previousTaskId < 0 && !target.previousIsHome)) return;
         new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
             try {
                 Object atms = getActivityTaskService();
@@ -1072,14 +1091,16 @@ public final class AutoGrantHook {
                     logI("skip task restore: capture task no longer front, taskId=" + target.captureTaskId);
                     return;
                 }
-                boolean previousExists = false;
-                for (Object task : tasks) {
-                    if (taskId(task) == target.previousTaskId) {
-                        previousExists = true;
-                        break;
+                if (!target.previousIsHome) {
+                    boolean previousExists = false;
+                    for (Object task : tasks) {
+                        if (taskId(task) == target.previousTaskId) {
+                            previousExists = true;
+                            break;
+                        }
                     }
+                    if (!previousExists) return;
                 }
-                if (!previousExists) return;
                 if (target.previousIsHome) {
                     android.content.Intent home = new android.content.Intent(android.content.Intent.ACTION_MAIN);
                     home.addCategory(android.content.Intent.CATEGORY_HOME);
