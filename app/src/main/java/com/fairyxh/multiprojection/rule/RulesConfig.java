@@ -33,6 +33,9 @@ public final class RulesConfig {
     public static final int MODE_SINGLE_SELF = 1;
     /** 单个应用：自定义可录制的目标包名。 */
     public static final int MODE_SINGLE_TARGET = 2;
+    public static final int AUTO_RETURN_INHERIT = -1;
+    public static final int AUTO_RETURN_OFF = 0;
+    public static final int AUTO_RETURN_ON = 1;
 
     private static final String FILE_NAME = "rules.json";
     private static final String TAG = "MPFw-Rules";
@@ -44,11 +47,18 @@ public final class RulesConfig {
         public final int mode;
         /** 单应用-自定义模式下要录制的目标包名；其他模式为 null。 */
         public final String targetPkg;
+        /** Whether an invisible self task returns to the previous task after capture starts. */
+        public final int autoReturn;
 
         public Rule(String appPkg, int mode, String targetPkg) {
+            this(appPkg, mode, targetPkg, AUTO_RETURN_INHERIT);
+        }
+
+        public Rule(String appPkg, int mode, String targetPkg, int autoReturn) {
             this.appPkg = appPkg;
             this.mode = mode;
             this.targetPkg = targetPkg;
+            this.autoReturn = normalizeAutoReturn(autoReturn);
         }
 
         @Override
@@ -57,19 +67,21 @@ public final class RulesConfig {
             if (!(o instanceof Rule)) return false;
             Rule r = (Rule) o;
             return mode == r.mode
+                    && autoReturn == r.autoReturn
                     && java.util.Objects.equals(appPkg, r.appPkg)
                     && java.util.Objects.equals(targetPkg, r.targetPkg);
         }
 
         @Override
         public int hashCode() {
-            return java.util.Objects.hash(appPkg, mode, targetPkg);
+            return java.util.Objects.hash(appPkg, mode, targetPkg, autoReturn);
         }
 
         @Override
         public String toString() {
             return "Rule{" + appPkg + ", mode=" + mode
-                    + (targetPkg != null ? ", target=" + targetPkg : "") + "}";
+                    + (targetPkg != null ? ", target=" + targetPkg : "")
+                    + ", autoReturn=" + autoReturn + "}";
         }
     }
 
@@ -107,7 +119,8 @@ public final class RulesConfig {
                 if (appPkg == null || appPkg.isEmpty()) continue;
                 int mode = o.optInt("mode", MODE_FULL_SCREEN);
                 String target = o.has("targetPkg") && !o.isNull("targetPkg") ? o.getString("targetPkg") : null;
-                out.add(new Rule(appPkg, mode, target));
+                out.add(new Rule(appPkg, mode, target,
+                        o.optInt("autoReturn", AUTO_RETURN_INHERIT)));
             }
             return out;
         } catch (Throwable t) {
@@ -154,6 +167,7 @@ public final class RulesConfig {
                     o.put("appPkg", r.appPkg);
                     o.put("mode", r.mode);
                     if (r.targetPkg != null) o.put("targetPkg", r.targetPkg);
+                    if (r.autoReturn != AUTO_RETURN_INHERIT) o.put("autoReturn", r.autoReturn);
                 } catch (Throwable ignored) {
                 }
                 arr.put(o);
@@ -249,5 +263,10 @@ public final class RulesConfig {
         if (rule == null) return null;
         if (rule.mode == MODE_SINGLE_TARGET) return rule.targetPkg;
         return rule.appPkg;
+    }
+
+    private static int normalizeAutoReturn(int value) {
+        return value == AUTO_RETURN_ON || value == AUTO_RETURN_OFF
+                ? value : AUTO_RETURN_INHERIT;
     }
 }

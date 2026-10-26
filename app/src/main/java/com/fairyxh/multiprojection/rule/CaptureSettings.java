@@ -30,6 +30,17 @@ public final class CaptureSettings {
         }
     }
 
+    public static boolean readAutoReturnForSystem() {
+        try {
+            File file = new File(PATH);
+            if (!file.isFile() || file.length() > 4096) return false;
+            return new JSONObject(new String(Files.readAllBytes(file.toPath()),
+                    StandardCharsets.UTF_8)).optBoolean("autoReturnDefault", false);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     public static int readForApp(Context context) {
         Process process = null;
         try {
@@ -47,18 +58,44 @@ public final class CaptureSettings {
                 .getInt("backgroundMode", RAISE_TASK);
     }
 
-    public static boolean save(Context context, int requestedMode) {
-        int mode = normalize(requestedMode);
+    public static boolean readAutoReturnForApp(Context context) {
         Process process = null;
         try {
-            String json = "{\"backgroundMode\":" + mode + "}";
+            process = new ProcessBuilder("su", "-c", "cat " + PATH).start();
+            if (process.waitFor(3, TimeUnit.SECONDS) && process.exitValue() == 0) {
+                byte[] bytes = process.getInputStream().readAllBytes();
+                return new JSONObject(new String(bytes, StandardCharsets.UTF_8))
+                        .optBoolean("autoReturnDefault", false);
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            if (process != null) process.destroy();
+        }
+        return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .getBoolean("autoReturnDefault", false);
+    }
+
+    public static boolean save(Context context, int requestedMode) {
+        return saveSettings(context, normalize(requestedMode), readAutoReturnForApp(context));
+    }
+
+    public static boolean saveAutoReturnDefault(Context context, boolean enabled) {
+        return saveSettings(context, readForApp(context), enabled);
+    }
+
+    private static boolean saveSettings(Context context, int mode, boolean autoReturnDefault) {
+        Process process = null;
+        try {
+            String json = "{\"backgroundMode\":" + mode
+                    + ",\"autoReturnDefault\":" + autoReturnDefault + "}";
             String command = "mkdir -p /data/system/mpfw && chmod 755 /data/system/mpfw && "
                     + "printf '%s' '" + json + "' > " + PATH + ".tmp && "
                     + "chmod 644 " + PATH + ".tmp && mv " + PATH + ".tmp " + PATH;
             process = new ProcessBuilder("su", "-c", command).start();
             if (!process.waitFor(5, TimeUnit.SECONDS) || process.exitValue() != 0) return false;
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-                    .putInt("backgroundMode", mode).apply();
+                    .putInt("backgroundMode", mode)
+                    .putBoolean("autoReturnDefault", autoReturnDefault).apply();
             return true;
         } catch (Throwable t) {
             Log.w("MPFw-Settings", "save failed", t);

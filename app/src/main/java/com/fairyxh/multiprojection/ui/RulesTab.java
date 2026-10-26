@@ -10,6 +10,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -29,6 +30,10 @@ public final class RulesTab {
             RulesConfig.MODE_SINGLE_TARGET
     };
     private static final String[] MODE_LABELS = {"整屏", "单应用-自身", "单应用-自定义"};
+    private static final int[] RETURN_VALUES = {
+            RulesConfig.AUTO_RETURN_INHERIT, RulesConfig.AUTO_RETURN_ON, RulesConfig.AUTO_RETURN_OFF
+    };
+    private static final String[] RETURN_LABELS = {"继承全局默认", "自动返回原位置", "保持目标应用"};
 
     private final Context ctx;
     private LinearLayout listContainer;
@@ -169,7 +174,9 @@ public final class RulesTab {
         }
         String extra = r.mode == RulesConfig.MODE_SINGLE_TARGET
                 ? (r.targetPkg == null ? "" : " → " + r.targetPkg) : "";
-        return "录制范围：" + label + extra;
+        String returnLabel = r.mode == RulesConfig.MODE_SINGLE_SELF
+                ? " · 返回：" + returnLabelOf(r.autoReturn) : "";
+        return "录制范围：" + label + extra + returnLabel;
     }
 
     private void showAddDialog() {
@@ -206,6 +213,8 @@ public final class RulesTab {
         form.addView(chooseTarget);
 
         final int[] mode = {original == null ? RulesConfig.MODE_FULL_SCREEN : original.mode};
+        final int[] autoReturn = {original == null ? RulesConfig.AUTO_RETURN_INHERIT : original.autoReturn};
+        final TextView returnBtn = new TextView(ctx);
         final TextView modeBtn = new TextView(ctx);
         modeBtn.setText("录制范围：" + labelOf(mode[0]) + "  ›");
         modeBtn.setTextColor(iOSStyle.ACCENT);
@@ -221,6 +230,8 @@ public final class RulesTab {
                         targetInput.setVisibility(mode[0] == RulesConfig.MODE_SINGLE_TARGET
                                 ? View.VISIBLE : View.GONE);
                         chooseTarget.setVisibility(targetInput.getVisibility());
+                        returnBtn.setVisibility(mode[0] == RulesConfig.MODE_SINGLE_SELF
+                                ? View.VISIBLE : View.GONE);
                         d.dismiss();
                     }).setNegativeButton("取消", null).create();
             iOSStyle.showDialog(picker);
@@ -229,9 +240,35 @@ public final class RulesTab {
         targetInput.setVisibility(mode[0] == RulesConfig.MODE_SINGLE_TARGET ? View.VISIBLE : View.GONE);
         chooseTarget.setVisibility(targetInput.getVisibility());
 
+        returnBtn.setText("自动返回：" + returnLabelOf(autoReturn[0]) + "  ›");
+        returnBtn.setTextColor(iOSStyle.ACCENT);
+        returnBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        returnBtn.setGravity(Gravity.CENTER);
+        returnBtn.setPadding(0, iOSStyle.dp(ctx, 12), 0, iOSStyle.dp(ctx, 12));
+        returnBtn.setOnClickListener(v -> {
+            int checked = 0;
+            for (int i = 0; i < RETURN_VALUES.length; i++) {
+                if (RETURN_VALUES[i] == autoReturn[0]) checked = i;
+            }
+            AlertDialog picker = new AlertDialog.Builder(ctx)
+                    .setTitle("后台切回后自动返回")
+                    .setSingleChoiceItems(RETURN_LABELS, checked, (d, which) -> {
+                        autoReturn[0] = RETURN_VALUES[which];
+                        returnBtn.setText("自动返回：" + returnLabelOf(autoReturn[0]) + "  ›");
+                        d.dismiss();
+                    }).setNegativeButton("取消", null).create();
+            iOSStyle.showDialog(picker);
+        });
+        form.addView(returnBtn);
+        returnBtn.setVisibility(mode[0] == RulesConfig.MODE_SINGLE_SELF ? View.VISIBLE : View.GONE);
+
+        ScrollView scroll = new ScrollView(ctx);
+        scroll.setFillViewport(false);
+        scroll.addView(form);
+
         AlertDialog dialog = new AlertDialog.Builder(ctx)
                 .setTitle(original == null ? "添加规则" : "编辑规则")
-                .setView(form)
+                .setView(scroll)
                 .setPositiveButton("保存", null)
                 .setNegativeButton("取消", null).create();
         iOSStyle.showDialog(dialog);
@@ -255,7 +292,9 @@ public final class RulesTab {
                             return;
                         }
                     }
-                    all.add(new RulesConfig.Rule(pkg, mode[0], target));
+                    all.add(new RulesConfig.Rule(pkg, mode[0], target,
+                            mode[0] == RulesConfig.MODE_SINGLE_SELF
+                                    ? autoReturn[0] : RulesConfig.AUTO_RETURN_INHERIT));
                     if (persistRules(all)) {
                         dialog.dismiss();
                         refreshList();
@@ -292,6 +331,13 @@ public final class RulesTab {
         }
         RulesConfig.save(ctx.getFilesDir(), rules);
         return true;
+    }
+
+    private static String returnLabelOf(int value) {
+        for (int i = 0; i < RETURN_VALUES.length; i++) {
+            if (RETURN_VALUES[i] == value) return RETURN_LABELS[i];
+        }
+        return RETURN_LABELS[0];
     }
 
     /** iOS 风格蓝色大按钮（圆角 12dp 实心）。 */
